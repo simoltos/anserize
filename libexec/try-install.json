@@ -1,0 +1,51 @@
+{
+  "hostname": "anserize",
+  "archinstall-language": "English",
+  "locale_config": {"kb_layout": "us", "sys_enc": "UTF-8", "sys_lang": "en_US.UTF-8"},
+  "timezone": "UTC",
+  "ntp": true,
+  "audio_config": {"audio": "pipewire"},
+  "network_config": {"type": "iso"},
+  "bootloader_config": {"bootloader": "Limine", "uki": false, "removable": false},
+  "omarchy_install": {
+    "mode": "full_disk",
+    "defer_provisioning": false,
+    "target_mount": "/mnt",
+    "boot": {
+      "esp_mount": "/boot", "esp_path": "/EFI/limine",
+      "efi_binary": "limine_x64.efi", "enable_fallback": true
+    }
+  },
+  "disk_config": {
+    "config_type": "default_layout",
+    "device_modifications": [{
+      "device": "/dev/vda",
+      "wipe": true,
+      "partitions": [
+        {
+          "obj_id": "ea21d3f2-82bb-49cc-ab5d-6f81ae94e18d",
+          "type": "primary", "status": "create", "dev_path": null,
+          "mountpoint": "/boot", "flags": ["boot", "esp"], "fs_type": "fat32",
+          "start": {"unit": "B", "value": 1048576, "sector_size": {"unit": "B", "value": 512}},
+          "size": {"unit": "B", "value": 2147483648, "sector_size": {"unit": "B", "value": 512}},
+          "mount_options": [], "btrfs": []
+        },
+        {
+          "obj_id": "8c2c2b92-1070-455d-b76a-56263bab24aa",
+          "type": "primary", "status": "create", "dev_path": null,
+          "mountpoint": null, "flags": [], "fs_type": "btrfs",
+          "start": {"unit": "B", "value": 2148532224, "sector_size": {"unit": "B", "value": 512}},
+          "size": {"unit": "B", "value": 49390026752, "sector_size": {"unit": "B", "value": 512}},
+          "mount_options": ["compress=zstd"],
+          "btrfs": [
+            {"name": "@", "mountpoint": "/"}, {"name": "@home", "mountpoint": "/home"},
+            {"name": "@log", "mountpoint": "/var/log"}, {"name": "@pkg", "mountpoint": "/var/cache/pacman/pkg"}
+          ]
+        }
+      ]
+    }]
+  },
+  "packages": ["base-devel", "git", "omarchy-keyring", "omarchy-settings", "omarchy"],
+  "swap": true,
+  "version": "3.0.9"
+}

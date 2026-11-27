@@ -32,6 +32,18 @@ After a successful check of the new ISO file, Anserize replaces the input file w
 
 If you use the same command again with the same profile, Anserize keeps the file contents and the modification time.
 
+## Try an ISO file
+
+Use an Omarchy ISO with support for unattended installation from a `cidata` drive. Run `./try` to open the VM. If `iso/` contains more than one ISO file, select one from the list. You can also give the file name directly.
+
+```sh
+./try omarchy-4.5.0-x86-anserized.iso
+```
+
+The first run installs the ISO on an unencrypted 48 GiB virtual disk that grows as needed. At the desktop login, enter the user name `tester` and the password `12`. This command also requires `qemu-img`, x86_64 OVMF firmware, QEMU with SDL and OpenGL, OpenSSH, and OpenSSL.
+
+Anserize checks the SHA-256 of the ISO. The same contents open the same disk, even if the file name changes. New contents get a new disk. The last selected disk is at `vm/current/disk.qcow2`. If `iso/` is empty, `./try` opens that disk.
+
 ## Remove an ISO file
 
 Use the exact file name from `./anserize list`.
