@@ -12,6 +12,20 @@ import subprocess
 ARCH = "arch/x86_64"
 BOOT = "arch/boot/x86_64"
 LIB = Path(__file__).resolve().parent
+GUEST_FILES = (
+    "prepare-root",
+    "settings.py",
+    "install-packages",
+    "desktop/manage.py",
+    "desktop/desktop.hook",
+    "desktop/firefox-webapps",
+)
+
+
+def profile_digest(profile):
+    inputs = {name: digest(LIB / name) for name in GUEST_FILES}
+    data = json.dumps([2, profile, inputs], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
 
 
 def run(*args, **options):
@@ -202,11 +216,7 @@ def configure(iso, raw, profile, cache, kernel, date, work):
         inputs,
         "-graft-points",
         f"profile.json={declaration}",
-        f"desktop={LIB / 'desktop'}",
-        *(
-            f"{n}={LIB / n}"
-            for n in ("prepare-root", "settings.py", "install-packages")
-        ),
+        *(f"{name}={LIB / name}" for name in GUEST_FILES),
     )
     uuid = "-".join([date[:4], *[date[n : n + 2] for n in range(4, 16, 2)]])
     cmdline = " ".join(

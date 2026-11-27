@@ -16,7 +16,7 @@ import sys
 import tempfile
 from urllib.parse import quote
 
-from libexec.media import digest, remaster, run
+from libexec.media import digest, profile_digest, remaster, run
 from libexec.settings import read_profile
 
 PROJECT = Path(__file__).resolve().parent
@@ -267,9 +267,7 @@ def apply(name):
         raise ValueError(f"The output name is in use: {target.name}")
     sides = companions(source)
     profile = read_profile(PROJECT / "changes.toml")
-    rules = hashlib.sha256(
-        json.dumps([2, profile], sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    rules = profile_digest(profile)
     before = digest(source)
     receipt = receipt_path(before)
     known = json.loads(receipt.read_text()) if receipt.is_file() else {}
