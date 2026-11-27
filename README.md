@@ -4,6 +4,8 @@ Anserize prepares an Omarchy x86_64 ISO file with the packages and desktop setti
 
 The supplied profile sets Ghostty as the default terminal with a font size of 12 pt. It removes Foot, Superwhisper, and Moonlight. It removes the launchers for Basecamp, Discord, Zoom, HEY, and the four Google apps listed in `changes.toml`. YouTube stays available. The profile sets no default mail application.
 
+Firefox replaces Chromium. The dock, shortcuts, and Omarchy web app commands open the remaining sites in the default Firefox profile. Anserize preserves an existing Firefox site registry.
+
 ## Requirements
 
 Use an x86_64 Linux system. Your account must have read and write access to `/dev/kvm` and these tools are required within your system:

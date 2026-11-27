@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from urllib.parse import urlsplit
 
 PACKAGE = re.compile(r"[a-z0-9@_+][a-z0-9@._+\-]*")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+@\-]*")
@@ -20,6 +21,7 @@ SECTIONS = {
     "dictation": {"clear_if"},
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},
+    "browser": {"default", "firefox_sites"},
 }
 
 
@@ -37,16 +39,39 @@ def read_profile(path):
         for key, value in options.items():
             if key not in SECTIONS[section]:
                 raise ValueError(f"Invalid setting: {section}.{key}")
-            if section == "applications":
+            if section == "browser" and key == "firefox_sites":
+                if not isinstance(value, dict):
+                    raise ValueError(
+                        "Use a table of names and URLs for browser.firefox_sites."
+                    )
+                for name, url in value.items():
+                    identifier(name)
+                    if not isinstance(url, str) or any(
+                        c.isspace() or ord(c) < 32 for c in url
+                    ):
+                        raise ValueError(f"Invalid URL for {name}.")
+                    parts = urlsplit(url)
+                    if parts.scheme not in ("http", "https") or not parts.hostname:
+                        raise ValueError(f"Use an HTTP or HTTPS URL for {name}.")
+            elif section == "browser":
+                if value != "firefox.desktop":
+                    raise ValueError(
+                        "The supported browser profile is firefox.desktop."
+                    )
+            elif section == "applications":
                 if not isinstance(value, list) or not all(
-                    isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]*\.desktop", name)
+                    isinstance(name, str)
+                    and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]*\.desktop", name)
                     for name in value
                 ):
-                    raise ValueError("Use a list of desktop entry IDs for applications.remove.")
+                    raise ValueError(
+                        "Use a list of desktop entry IDs for applications.remove."
+                    )
                 options[key] = sorted(set(value))
             elif section == "bindings":
                 if not isinstance(value, list) or not all(
-                    isinstance(host, str) and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
+                    isinstance(host, str)
+                    and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
                     for host in value
                 ):
                     raise ValueError("Use DNS names for bindings.exclude_web_hosts.")
@@ -79,6 +104,9 @@ def read_profile(path):
                 if section == "terminal" and not value.endswith(".desktop"):
                     raise ValueError("Use a desktop entry ID for terminal.default.")
     packages = profile.get("packages", {})
+    browser = profile.get("browser", {})
+    if browser.get("firefox_sites") and not browser.get("default"):
+        raise ValueError("Set browser.default for Firefox sites.")
     if set(packages.get("install", [])) & set(packages.get("remove", [])):
         raise ValueError("A package cannot be in both lists.")
     return profile
@@ -233,6 +261,11 @@ def configure():
     desktop = profile.get("terminal", {}).get("default")
     if desktop:
         check_terminal(desktop)
+    if (
+        profile.get("browser", {}).get("default")
+        and not Path("/usr/share/applications/firefox.desktop").is_file()
+    ):
+        raise ValueError("Install Firefox for the browser profile.")
     changed = set_defaults(
         profile, Path("/etc/skel/.config"), Path("/usr/share/omarchy")
     )

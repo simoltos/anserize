@@ -4,6 +4,7 @@ Operation = Upgrade
 Type = Package
 Target = omarchy
 Target = omarchy-settings
+Target = firefox
 
 [Action]
 Description = Apply the Anserize desktop rules

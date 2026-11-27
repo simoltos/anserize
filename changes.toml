@@ -1,6 +1,6 @@
 [packages]
-install = ["ghostty"]
-remove = ["superwhisper-bin", "foot", "moonlight-qt"]
+install = ["ghostty", "firefox"]
+remove = ["superwhisper-bin", "foot", "moonlight-qt", "chromium"]
 
 [applications]
 remove = [
@@ -22,6 +22,14 @@ font_size_pt = 12
 
 [dock.replace]
 foot = "com.mitchellh.ghostty"
+chromium = "firefox"
+
+[browser]
+default = "firefox.desktop"
+
+[browser.firefox_sites]
+ChatGPT = "https://chatgpt.com"
+Grok = "https://grok.com"
 
 [menu]
 terminals = ["ghostty"]
