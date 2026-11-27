@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -131,9 +132,25 @@ end }, { __index = upstream })
     return write(path, text)
 
 
-def firefox_rules():
+def firefox_rules(browser):
     helper = str(LOCAL / "firefox-webapps")
     changed = False
+    # GIO also selects registered handlers as fallbacks when no default is set.
+    entry = Path("/usr/share/applications/firefox.desktop")
+    excluded = {
+        "x-scheme-handler/" + scheme for scheme in browser.get("exclude_schemes", [])
+    }
+    if excluded and entry.is_file():
+        text = re.sub(
+            r"(?m)^MimeType=([^\n]*)",
+            lambda m: (
+                "MimeType=" + ";".join(v for v in m[1].split(";") if v not in excluded)
+            ),
+            entry.read_text(),
+        )
+        if write(entry, text):
+            subprocess.run(["update-desktop-database", str(entry.parent)], check=True)
+            changed = True
     # Patch the entry points reached through both PATH and the Omarchy dispatcher.
     for name, action, args in (
         ("omarchy-launch-webapp", "open", '"$1"'),
@@ -198,7 +215,7 @@ def system_rules(policy):
     provision = Path("/usr/bin/omarchy-provision-user")
     text = provision.read_text()
     if policy.get("browser"):
-        changed |= firefox_rules()
+        changed |= firefox_rules(policy["browser"])
         default = (
             "env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser "
         )

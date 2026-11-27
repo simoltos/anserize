@@ -21,7 +21,7 @@ SECTIONS = {
     "dictation": {"clear_if"},
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},
-    "browser": {"default", "firefox_sites"},
+    "browser": {"default", "firefox_sites", "exclude_schemes"},
 }
 
 
@@ -53,6 +53,13 @@ def read_profile(path):
                     parts = urlsplit(url)
                     if parts.scheme not in ("http", "https") or not parts.hostname:
                         raise ValueError(f"Use an HTTP or HTTPS URL for {name}.")
+            elif section == "browser" and key == "exclude_schemes":
+                if not isinstance(value, list) or not all(
+                    isinstance(s, str) and re.fullmatch(r"[a-z][a-z0-9.+-]*", s)
+                    for s in value
+                ):
+                    raise ValueError("Use URL schemes for browser.exclude_schemes.")
+                options[key] = sorted(set(value))
             elif section == "browser":
                 if value != "firefox.desktop":
                     raise ValueError(
@@ -105,8 +112,8 @@ def read_profile(path):
                     raise ValueError("Use a desktop entry ID for terminal.default.")
     packages = profile.get("packages", {})
     browser = profile.get("browser", {})
-    if browser.get("firefox_sites") and not browser.get("default"):
-        raise ValueError("Set browser.default for Firefox sites.")
+    if browser and not browser.get("default"):
+        raise ValueError("Set browser.default for the browser profile.")
     if set(packages.get("install", [])) & set(packages.get("remove", [])):
         raise ValueError("A package cannot be in both lists.")
     return profile
