@@ -6,6 +6,8 @@ The supplied profile sets Ghostty as the default terminal with a font size of 12
 
 Firefox replaces Chromium. The dock, shortcuts, and Omarchy web app commands open the remaining sites in the default Firefox profile. Anserize preserves an existing Firefox site registry.
 
+The desktop profile was tested with Omarchy 4.5.0 on the stable channel. The tests covered a system update and a reinstall of the `omarchy` and `omarchy-settings` packages. Omarchy 4.6.0-rc1 changes how it sets the default browser and loads regional shortcuts. That release requires a separate profile update and test.
+
 ## Requirements
 
 Use an x86_64 Linux system. Your account must have read and write access to `/dev/kvm` and these tools are required within your system:
