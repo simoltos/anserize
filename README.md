@@ -46,7 +46,7 @@ The first run installs the ISO on an unencrypted 48 GiB virtual disk that grows 
 
 Anserize checks the SHA-256 of the ISO. The same contents open the same disk, even if the file name changes. New contents get a new disk. The last selected disk is at `vm/current/disk.qcow2`. If `iso/` is empty, `./try` opens that disk.
 
-Open `~/Samples` in the VM to compare the PDF viewers, edit two linked Markdown notes, or open a JPEG and an MP4. The files are in `vm/samples/` on the host. Both the host and the test user can edit them.
+Open `~/Samples` in the VM to compare the PDF viewers, edit two linked Markdown notes, or open a JPEG and an MP4. The files are in `vm/samples/` on the host. If your user or group ID differs from 1000, `try` uses `unshare` from util-linux to give the test user access to private files that you add on the host.
 
 ## Remove an ISO file
 

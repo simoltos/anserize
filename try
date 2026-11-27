@@ -325,6 +325,23 @@ def desktop(machine, target, temp, code):
         "-virtfs",
         f"local,path={qemu_path(share)},mount_tag=anserize-samples,security_model=mapped-xattr",
     ]
+    # 9p reports the host owner for files created outside QEMU. Map the host
+    # account to tester so private files and atomic editor saves work both ways.
+    if (os.getuid(), os.getgid()) != (1000, 1000):
+        mapping = ["unshare", "--user", "--map-user=1000", "--map-group=1000", "--"]
+        if (
+            shutil.which("unshare")
+            and subprocess.run(
+                [*mapping, "true"], check=False, stderr=subprocess.DEVNULL
+            ).returncode
+            == 0
+        ):
+            args = [*mapping, *args]
+        else:
+            print(
+                "User ID mapping is unavailable. Private files added by the host may be inaccessible in Samples.",
+                file=sys.stderr,
+            )
     net = "user,model=virtio-net-pci"
     if not fresh and (machine / "samples-ready").is_file():
         remember(target, temp)
