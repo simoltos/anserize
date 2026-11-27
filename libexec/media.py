@@ -202,6 +202,7 @@ def configure(iso, raw, profile, cache, kernel, date, work):
         inputs,
         "-graft-points",
         f"profile.json={declaration}",
+        f"desktop={LIB / 'desktop'}",
         *(
             f"{n}={LIB / n}"
             for n in ("prepare-root", "settings.py", "install-packages")

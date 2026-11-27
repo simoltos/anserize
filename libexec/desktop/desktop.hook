@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = omarchy
+Target = omarchy-settings
+
+[Action]
+Description = Apply the Anserize desktop rules
+When = PostTransaction
+Exec = /usr/bin/python3 -B /usr/local/lib/anserize/manage.py system

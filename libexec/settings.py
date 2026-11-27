@@ -18,6 +18,7 @@ SECTIONS = {
     "dock": {"replace"},
     "menu": {"terminals"},
     "dictation": {"clear_if"},
+    "applications": {"remove"},
 }
 
 
@@ -35,7 +36,14 @@ def read_profile(path):
         for key, value in options.items():
             if key not in SECTIONS[section]:
                 raise ValueError(f"Invalid setting: {section}.{key}")
-            if section in ("packages", "menu"):
+            if section == "applications":
+                if not isinstance(value, list) or not all(
+                    isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]*\.desktop", name)
+                    for name in value
+                ):
+                    raise ValueError("Use a list of desktop entry IDs for applications.remove.")
+                options[key] = sorted(set(value))
+            elif section in ("packages", "menu"):
                 if not isinstance(value, list):
                     raise ValueError(f"Use a list for {section}.{key}.")
                 for item in value:
@@ -220,6 +228,9 @@ def configure():
     changed = set_defaults(
         profile, Path("/etc/skel/.config"), Path("/usr/share/omarchy")
     )
+    from desktop.manage import install_policy
+
+    changed |= install_policy(profile, media / "desktop")
     result = "changed" if missing or implicit or drop or changed else "current"
     Path("/mnt/anserize-tmp/result").write_text(result + "\n")
 

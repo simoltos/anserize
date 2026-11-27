@@ -2,6 +2,9 @@
 install = ["ghostty"]
 remove = ["superwhisper-bin", "foot"]
 
+[applications]
+remove = ["foot.desktop"]
+
 [terminal]
 default = "com.mitchellh.ghostty.desktop"
 
