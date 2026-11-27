@@ -19,6 +19,7 @@ SECTIONS = {
     "menu": {"terminals"},
     "dictation": {"clear_if"},
     "applications": {"remove"},
+    "bindings": {"exclude_web_hosts"},
 }
 
 
@@ -42,6 +43,13 @@ def read_profile(path):
                     for name in value
                 ):
                     raise ValueError("Use a list of desktop entry IDs for applications.remove.")
+                options[key] = sorted(set(value))
+            elif section == "bindings":
+                if not isinstance(value, list) or not all(
+                    isinstance(host, str) and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
+                    for host in value
+                ):
+                    raise ValueError("Use DNS names for bindings.exclude_web_hosts.")
                 options[key] = sorted(set(value))
             elif section in ("packages", "menu"):
                 if not isinstance(value, list):

@@ -1,9 +1,18 @@
 [packages]
 install = ["ghostty"]
-remove = ["superwhisper-bin", "foot"]
+remove = ["superwhisper-bin", "foot", "moonlight-qt"]
 
 [applications]
-remove = ["foot.desktop"]
+remove = [
+  "foot.desktop", "Basecamp.desktop", "Discord.desktop", "Zoom.desktop", "HEY.desktop",
+  "Google Contacts.desktop", "Google Maps.desktop", "Google Messages.desktop", "Google Photos.desktop",
+]
+
+[bindings]
+exclude_web_hosts = [
+  "app.hey.com", "launchpad.37signals.com", "discord.com", "app.zoom.us",
+  "contacts.google.com", "maps.google.com", "messages.google.com", "photos.google.com",
+]
 
 [terminal]
 default = "com.mitchellh.ghostty.desktop"

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
@@ -45,13 +46,89 @@ def remove_entries(folder, ids):
     return changed
 
 
+def mime_defaults(path, policy):
+    if not path.is_file():
+        return False
+    lines = []
+    for line in path.read_text().splitlines(keepends=True):
+        key, separator, value = line.rstrip("\n").partition("=")
+        ids = value.split(";")
+        if separator and not key.startswith("#") and any(i in policy["remove"] for i in ids):
+            kept = [i for i in ids if i not in policy["remove"]]
+            if any(kept):
+                lines.append(key + "=" + ";".join(kept) + "\n")
+        else:
+            lines.append(line)
+    return write(path, "".join(lines))
+
+
+def dock_defaults(path, policy):
+    if not path.is_file():
+        return False
+    data = json.loads(path.read_text())
+    pins = data.get("dock", {}).get("pinned")
+    if not isinstance(pins, list):
+        return False
+    excluded = {name.removesuffix(".desktop") for name in policy["remove"]}
+    desired = []
+    for pin in pins:
+        pin = policy["replace_pins"].get(pin, pin)
+        if pin not in excluded and pin not in desired:
+            desired.append(pin)
+    if desired == pins:
+        return False
+    data["dock"]["pinned"] = desired
+    return write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
 def user_rules(policy, home):
-    return remove_entries(home / ".local/share/applications", policy["remove"])
+    apps = home / ".local/share/applications"
+    changed = remove_entries(apps, policy["remove"])
+    for path in [apps / "mimeapps.list", *(home / ".config").glob("*mimeapps.list")]:
+        changed |= mime_defaults(path, policy)
+    changed |= dock_defaults(home / ".config/omarchy/shell.json", policy)
+    return changed
+
+
+def web_bindings(policy):
+    path = UPSTREAM / "default/hypr/bindings/applications.lua"
+    if not path.is_file() and not policy["exclude_hosts"]:
+        return False
+    end = "-- End Anserize web app filter\n"
+    text = path.read_text()
+    if text.startswith("-- Anserize web app filter\n"):
+        text = text.split(end, 1)[1]
+    if policy["exclude_hosts"]:
+        hosts = ", ".join('["' + host + '"] = true' for host in policy["exclude_hosts"])
+        # Limit the filter to upstream application bindings. User bindings load later.
+        text = """-- Anserize web app filter
+local upstream = o
+local excluded = { HOSTS }
+local o = setmetatable({ bind = function(keys, label, action, ...)
+  if type(action) == "table" and type(action.webapp) == "string" then
+    local host = action.webapp:match("^https?://([^/:?#]+)")
+    if host and excluded[host:lower()] then return end
+  end
+  return upstream.bind(keys, label, action, ...)
+end }, { __index = upstream })
+""".replace("HOSTS", hosts) + end + text
+    return write(path, text)
 
 
 def system_rules(policy):
     changed = remove_entries(UPSTREAM / "applications", policy["remove"])
     changed |= user_rules(policy, Path("/etc/skel"))
+    for path in (UPSTREAM / "default/applications/mimeapps.list", Path("/usr/share/applications/mimeapps.list")):
+        changed |= mime_defaults(path, policy)
+    changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
+    changed |= web_bindings(policy)
+    provision = Path("/usr/bin/omarchy-provision-user")
+    text = provision.read_text()
+    text = re.sub(
+        r"(?m)^xdg-mime default ([^ \n]+) [^\n]+\n",
+        lambda m: "" if m[1] in policy["remove"] else m[0], text,
+    )
+    changed |= write(provision, text)
     refresh = Path("/usr/bin/omarchy-refresh-applications")
     text = refresh.read_text()
     command = f"/usr/bin/python3 -B {LOCAL}/manage.py user\n"
@@ -66,9 +143,10 @@ def system_rules(policy):
 
 def install_policy(profile, source):
     removed = profile.get("applications", {}).get("remove", [])
-    if not removed and not RULES.exists():
+    hosts = profile.get("bindings", {}).get("exclude_web_hosts", [])
+    if not (removed or hosts or RULES.exists()):
         return False
-    policy = {"remove": removed}
+    policy = {"remove": removed, "exclude_hosts": hosts, "replace_pins": profile.get("dock", {}).get("replace", {})}
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
     changed |= write(RULES, json.dumps(policy, indent=2, sort_keys=True) + "\n")
     changed |= write(HOOK, (source / "desktop.hook").read_bytes())
