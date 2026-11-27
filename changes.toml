@@ -1,0 +1,18 @@
+[packages]
+install = ["ghostty"]
+remove = ["superwhisper-bin", "foot"]
+
+[terminal]
+default = "com.mitchellh.ghostty.desktop"
+
+[ghostty]
+font_size_pt = 12
+
+[dock.replace]
+foot = "com.mitchellh.ghostty"
+
+[menu]
+terminals = ["ghostty"]
+
+[dictation]
+clear_if = "superwhisper"

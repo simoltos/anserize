@@ -1,0 +1,94 @@
+#!/usr/bin/bash
+set -euo pipefail
+scratch=/mnt/anserize-tmp
+cache=/mnt/anserize-cache
+keys="$scratch/keys"
+pacman-key --gpgdir "$keys" --init
+pacman-key --gpgdir "$keys" --populate archlinux omarchy
+
+# Keep the sync databases and network settings from the ISO.
+backup=
+sync_created=
+if [[ ! -d /var/lib/pacman/sync ]]; then
+  mkdir /var/lib/pacman/sync
+  sync_created=1
+fi
+mount -t tmpfs tmpfs /var/lib/pacman/sync
+cleanup() {
+  if [[ -n $backup ]]; then
+    rm -f /etc/resolv.conf
+    if [[ -e $backup/original || -L $backup/original ]]; then
+      mv -- "$backup/original" /etc/resolv.conf
+    fi
+    rmdir "$backup"
+  fi
+  umount /var/lib/pacman/sync
+  if [[ -n $sync_created ]]; then rmdir /var/lib/pacman/sync; fi
+}
+trap cleanup EXIT
+cat >"$scratch/cache.conf" <<CONF
+[options]
+Architecture = auto
+GPGDir = $keys
+CacheDir = $cache
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Required
+[anserize]
+Server = file://$cache
+CONF
+archives=()
+shopt -s nullglob
+for signature in "$cache"/*.pkg.tar.*.sig; do
+  archive=${signature%.sig}
+  if [[ -f $archive ]]; then archives+=("$archive"); fi
+done
+if (("${#archives[@]}")); then
+  repo-add -q -p --include-sigs "$scratch/anserize.db.tar.gz" "${archives[@]}"
+  cp "$scratch/anserize.db.tar.gz" /var/lib/pacman/sync/anserize.db
+  if pacman --config "$scratch/cache.conf" -Sp --needed -- "$@" > /dev/null; then
+    pacman --config "$scratch/cache.conf" -S --needed --noconfirm -- "$@"
+    exit 0
+  fi
+fi
+
+channel=$ANSERIZE_CHANNEL
+if [[ -z $channel ]]; then
+  server=$(pacman-conf --repo omarchy Server 2>/dev/null || true)
+  if [[ $server =~ https://pkgs\.omarchy\.org/(stable|rc|edge)/ ]]; then channel=${BASH_REMATCH[1]}; fi
+fi
+case $channel in stable|rc|edge) ;; *) echo 'Unknown Omarchy package channel.' >&2; exit 1 ;; esac
+# QEMU supplies the gateway and the DNS server for this private network.
+for port in /sys/class/net/*; do
+  [[ -e $port/device ]] || continue
+  device=${port##*/}
+  ip link set "$device" up
+  ip -4 addr replace 10.0.2.15/24 dev "$device"
+  ip -4 route replace default via 10.0.2.2 dev "$device" metric 1
+  break
+done
+backup=$(mktemp -d /etc/.anserize-XXXXXXXX)
+if [[ -e /etc/resolv.conf || -L /etc/resolv.conf ]]; then
+  mv -- /etc/resolv.conf "$backup/original"
+fi
+printf '%s\n' 'nameserver 10.0.2.3' > /etc/resolv.conf
+templates=/usr/share/omarchy/default/pacman
+sed -E -e "s|/etc/pacman.d/mirrorlist|$scratch/mirrorlist|g" \
+  -e '/^\[options\]/a SigLevel = PackageRequired PackageTrustedOnly' \
+  -e '/^[[:space:]]*SigLevel[[:space:]]*=/s/$/ PackageRequired PackageTrustedOnly/' \
+  "$templates/pacman-$channel.conf" >"$scratch/online.conf"
+cp "$templates/mirrorlist-$channel" "$scratch/mirrorlist"
+options=(--config "$scratch/online.conf" --gpgdir "$keys" --cachedir "$cache")
+pacman "${options[@]}" -Sy --noconfirm
+pacman "${options[@]}" -Sp --needed --print-format '%l' -- "$@" >"$scratch/urls"
+pacman "${options[@]}" -S --needed --noconfirm -- "$@"
+# Some repositories put the signature in the database. Keep a copy for offline use.
+while IFS= read -r url; do
+  name=${url##*/}
+  if [[ $url == https://* && -f $cache/$name && ! -s $cache/$name.sig ]]; then
+    if curl -fsSL --proto '=https' --max-time 25 "$url.sig" -o "$cache/$name.sig.part"; then
+      mv -- "$cache/$name.sig.part" "$cache/$name.sig"
+    else
+      rm -f -- "$cache/$name.sig.part"
+    fi
+  fi
+done <"$scratch/urls"
