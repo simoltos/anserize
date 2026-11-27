@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -235,13 +236,15 @@ def check_boot(guest, machine):
         "-p",
         port[1],
         f"{USER}@127.0.0.1",
-        'test "$(findmnt -n -o FSTYPE /)" = btrfs && test -d /usr/share/omarchy',
     ]
     deadline = time.monotonic() + 240
     while guest.poll() is None and time.monotonic() < deadline:
         try:
             result = subprocess.run(
-                ssh,
+                [
+                    *ssh,
+                    'test "$(findmnt -n -o FSTYPE /)" = btrfs && test -d /usr/share/omarchy',
+                ],
                 check=False,
                 cwd=machine,
                 stdin=subprocess.DEVNULL,
@@ -250,7 +253,7 @@ def check_boot(guest, machine):
                 timeout=5,
             )
             if result.returncode == 0:
-                return
+                return ssh
         except subprocess.TimeoutExpired:
             pass
         time.sleep(1)
@@ -263,8 +266,42 @@ def remember(disk_dir, temp):
     link.replace(STORE / "current")
 
 
+def mount_samples(machine, ssh):
+    script = (PROJECT / "libexec/mount-samples").read_text()
+    password = (machine / "password").read_text()
+    run(
+        *ssh,
+        "sudo -k -S -p '' sh -ec " + shlex.quote(script),
+        cwd=machine,
+        input=password,
+        text=True,
+        timeout=45,
+    )
+    samples = run(
+        "tar",
+        "-C",
+        PROJECT / "libexec/samples",
+        "-cf",
+        "-",
+        ".",
+        stdout=subprocess.PIPE,
+    ).stdout
+    run(
+        *ssh,
+        'tar --skip-old-files --no-same-owner -xf - -C "$HOME/Samples"',
+        cwd=machine,
+        input=samples,
+        timeout=30,
+    )
+    (machine / "samples-ready").touch()
+
+
 def desktop(machine, target, temp, code):
     fresh = machine != target
+    share = STORE / "samples"
+    share.mkdir(mode=0o700, exist_ok=True)
+    if share.is_symlink() or not share.is_dir():
+        raise ValueError("Use a directory for vm/samples.")
     print(
         f"VM login: {USER}   Password: {(machine / 'password').read_text().strip()}",
         flush=True,
@@ -285,9 +322,11 @@ def desktop(machine, target, temp, code):
         "ich9-intel-hda",
         "-device",
         "hda-duplex,audiodev=audio",
+        "-virtfs",
+        f"local,path={qemu_path(share)},mount_tag=anserize-samples,security_model=mapped-xattr",
     ]
     net = "user,model=virtio-net-pci"
-    if not fresh:
+    if not fresh and (machine / "samples-ready").is_file():
         remember(target, temp)
         run(*args, "-nic", net, cwd=machine, stderr=None)
         return
@@ -298,11 +337,13 @@ def desktop(machine, target, temp, code):
         args, cwd=machine, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as guest:
         try:
-            check_boot(guest, machine)
-            if target.exists():
-                # Keep files from a missing or replaced disk.
-                target.rename(tempfile.mkdtemp(prefix=".incomplete-", dir=STORE))
-            machine.rename(target)
+            ssh = check_boot(guest, machine)
+            mount_samples(machine, ssh)
+            if fresh:
+                if target.exists():
+                    # Keep files from a missing or replaced disk.
+                    target.rename(tempfile.mkdtemp(prefix=".incomplete-", dir=STORE))
+                machine.rename(target)
             remember(target, temp)
             print("Installation verified. The disk is ready to use again.", flush=True)
             for _ in guest.stdout:
