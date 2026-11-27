@@ -17,6 +17,7 @@ GUEST_FILES = (
     "settings.py",
     "install-packages",
     "desktop/manage.py",
+    "desktop/defaults.py",
     "desktop/desktop.hook",
     "desktop/firefox-webapps",
 )

@@ -9,9 +9,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+if __package__:
+    from .defaults import set_defaults
+else:
+    from defaults import set_defaults
+
 LOCAL = Path("/usr/local/lib/anserize")
 UPSTREAM = Path("/usr/share/omarchy")
-HOOK = Path("/etc/pacman.d/hooks/zz-anserize-desktop.hook")
+HOOK = Path("/etc/pacman.d/hooks/85-anserize-desktop.hook")
 RULES = LOCAL / "desktop.json"
 
 
@@ -211,6 +216,7 @@ def system_rules(policy):
     ):
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
+    changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM)
     changed |= web_bindings(policy)
     provision = Path("/usr/bin/omarchy-provision-user")
     text = provision.read_text()
@@ -256,21 +262,36 @@ def install_policy(profile, source):
     removed = profile.get("applications", {}).get("remove", [])
     hosts = profile.get("bindings", {}).get("exclude_web_hosts", [])
     browser = profile.get("browser", {})
-    if not (removed or hosts or browser or RULES.exists()):
+    defaults = {
+        k: profile[k]
+        for k in ("terminal", "ghostty", "dock", "menu", "dictation")
+        if k in profile
+    }
+    if not (removed or hosts or browser or defaults or RULES.exists()):
         return False
     policy = {
         "remove": removed,
         "exclude_hosts": hosts,
         "browser": browser,
+        "defaults": defaults,
         "replace_pins": profile.get("dock", {}).get("replace", {}),
     }
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
+    changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
     if browser:
         changed |= write(
             LOCAL / "firefox-webapps", (source / "firefox-webapps").read_bytes(), 0o755
         )
     changed |= write(RULES, json.dumps(policy, indent=2, sort_keys=True) + "\n")
     changed |= write(HOOK, (source / "desktop.hook").read_bytes())
+    old_hook = HOOK.with_name("zz-anserize-desktop.hook")
+    if (
+        old_hook.is_file()
+        and f"Exec = /usr/bin/python3 -B {LOCAL}/manage.py system"
+        in old_hook.read_text()
+    ):
+        old_hook.unlink()
+        changed = True
     changed |= system_rules(policy)
     return changed
 
