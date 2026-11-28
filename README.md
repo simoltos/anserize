@@ -6,6 +6,8 @@ The supplied profile sets Ghostty as the default terminal with a font size of 12
 
 Firefox replaces Chromium. The dock, shortcuts, and Omarchy web app commands open the remaining sites in the default Firefox profile. Anserize preserves an existing Firefox site registry.
 
+The system prepares the Copy URL, Download Video, and WhatsApp Slim add-ons. The unsigned files are in `/usr/local/lib/anserize/firefox/unsigned/` on the installed system. To install the add-ons automatically, put the Mozilla-signed files in `iso/firefox-addons/` before you apply the profile. Use the file names `copy-url.xpi`, `yt-dlp.xpi`, and `whatsapp-slim.xpi`.
+
 The desktop profile was tested with Omarchy 4.5.0 on the stable channel. The tests covered a system update and a reinstall of the `omarchy` and `omarchy-settings` packages. Omarchy 4.6.0-rc1 changes how it sets the default browser and loads regional shortcuts. That release requires a separate profile update and test.
 
 ## Requirements

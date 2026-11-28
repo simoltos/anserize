@@ -10,6 +10,11 @@ import sys
 import tomllib
 from urllib.parse import urlsplit
 
+if __package__:
+    from .desktop.firefox_addons import ADDONS
+else:
+    from desktop.firefox_addons import ADDONS
+
 PACKAGE = re.compile(r"[a-z0-9@_+][a-z0-9@._+\-]*")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+@\-]*")
 SECTIONS = {
@@ -21,7 +26,7 @@ SECTIONS = {
     "dictation": {"clear_if"},
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},
-    "browser": {"default", "firefox_sites", "exclude_schemes"},
+    "browser": {"default", "firefox_sites", "exclude_schemes", "addons"},
     "agents": {"exclude"},
 }
 
@@ -54,6 +59,14 @@ def read_profile(path):
                     parts = urlsplit(url)
                     if parts.scheme not in ("http", "https") or not parts.hostname:
                         raise ValueError(f"Use an HTTP or HTTPS URL for {name}.")
+            elif section == "browser" and key == "addons":
+                if not isinstance(value, list) or not all(
+                    isinstance(name, str) and name in ADDONS for name in value
+                ):
+                    raise ValueError(
+                        "Use copy-url, yt-dlp or whatsapp-slim for browser.addons."
+                    )
+                options[key] = sorted(set(value))
             elif section == "browser" and key == "exclude_schemes":
                 if not isinstance(value, list) or not all(
                     isinstance(s, str) and re.fullmatch(r"[a-z][a-z0-9.+-]*", s)
@@ -90,7 +103,9 @@ def read_profile(path):
                 for item in value:
                     identifier(item, PACKAGE if section == "packages" else IDENTIFIER)
                 if section == "agents" and set(value) - {"grok", "grokbot"}:
-                    raise ValueError("The supported agent exclusions are grok and grokbot.")
+                    raise ValueError(
+                        "The supported agent exclusions are grok and grokbot."
+                    )
                 options[key] = sorted(set(value))
             elif section == "dock":
                 if not isinstance(value, dict):

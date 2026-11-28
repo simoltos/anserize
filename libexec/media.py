@@ -21,11 +21,22 @@ GUEST_FILES = (
     "desktop/agents.py",
     "desktop/desktop.hook",
     "desktop/firefox-webapps",
+    "desktop/firefox_addons.py",
 )
 
 
+def guest_files(profile):
+    files = {name: LIB / name for name in GUEST_FILES}
+    directory = LIB.parent / "iso/firefox-addons"
+    for name in profile.get("browser", {}).get("addons", []):
+        addon = directory / (name + ".xpi")
+        if addon.is_file():
+            files[f"firefox-addons/{addon.name}"] = addon
+    return files
+
+
 def profile_digest(profile):
-    inputs = {name: digest(LIB / name) for name in GUEST_FILES}
+    inputs = {name: digest(path) for name, path in guest_files(profile).items()}
     data = json.dumps([2, profile, inputs], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode()).hexdigest()
 
@@ -218,7 +229,7 @@ def configure(iso, raw, profile, cache, kernel, date, work):
         inputs,
         "-graft-points",
         f"profile.json={declaration}",
-        *(f"{name}={LIB / name}" for name in GUEST_FILES),
+        *(f"{name}={path}" for name, path in guest_files(profile).items()),
     )
     uuid = "-".join([date[:4], *[date[n : n + 2] for n in range(4, 16, 2)]])
     cmdline = " ".join(

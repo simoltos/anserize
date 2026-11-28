@@ -27,6 +27,7 @@ chromium = "firefox"
 [browser]
 default = "firefox.desktop"
 exclude_schemes = ["mailto"]
+addons = ["copy-url", "yt-dlp", "whatsapp-slim"]
 
 [browser.firefox_sites]
 ChatGPT = "https://chatgpt.com"

@@ -12,9 +12,11 @@ from pathlib import Path
 if __package__:
     from .agents import set_agents
     from .defaults import set_defaults
+    from .firefox_addons import addon_settings, install_addons
 else:
     from agents import set_agents
     from defaults import set_defaults
+    from firefox_addons import addon_settings, install_addons
 
 LOCAL = Path("/usr/local/lib/anserize")
 UPSTREAM = Path("/usr/share/omarchy")
@@ -178,8 +180,15 @@ def firefox_rules(browser):
         data = json.loads(path.read_text()) if path.is_file() else {}
         preferences = data.setdefault("policies", {}).setdefault("Preferences", {})
         setting = {"Value": True, "Status": "default"}
+        before = json.dumps(data)
         if preferences.get("browser.taskbarTabs.enabled") != setting:
             preferences["browser.taskbarTabs.enabled"] = setting
+        installed_addons = addon_settings(browser.get("addons", []), LOCAL / "firefox")
+        if installed_addons:
+            data["policies"].setdefault("ExtensionSettings", {}).update(
+                installed_addons
+            )
+        if json.dumps(data) != before:
             changed |= write(path, json.dumps(data, indent=2) + "\n")
 
     for entry in (UPSTREAM / "applications").glob("*.desktop"):
@@ -286,9 +295,19 @@ def install_policy(profile, source):
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
     changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
     changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
+    changed |= write(
+        LOCAL / "firefox_addons.py", (source / "firefox_addons.py").read_bytes()
+    )
     if browser:
         changed |= write(
             LOCAL / "firefox-webapps", (source / "firefox-webapps").read_bytes(), 0o755
+        )
+        changed |= install_addons(
+            browser.get("addons", []),
+            UPSTREAM,
+            source.parent / "firefox-addons",
+            LOCAL,
+            write,
         )
     changed |= write(RULES, json.dumps(policy, indent=2, sort_keys=True) + "\n")
     changed |= write(HOOK, (source / "desktop.hook").read_bytes())
