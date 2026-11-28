@@ -25,7 +25,7 @@ SECTIONS = {
     "starship": {"compact"},
     "editor": {"stock_neovim"},
     "branding": {"desktop"},
-    "files": {"manager"},
+    "files": {"manager", "reader"},
     "dock": {"replace"},
     "menu": {"terminals", "browsers", "dictation"},
     "dictation": {"clear_if", "choose_model"},
@@ -94,8 +94,12 @@ def read_profile(path):
                         "The supported browser profile is firefox.desktop."
                     )
             elif section == "files":
-                if value != "folio.desktop":
-                    raise ValueError("Use folio.desktop for files.manager.")
+                supported = {
+                    "manager": "folio.desktop",
+                    "reader": "com.bilingify.readest.desktop",
+                }
+                if value != supported[key]:
+                    raise ValueError(f"Use {supported[key]} for files.{key}.")
             elif section == "applications":
                 if not isinstance(value, list) or not all(
                     isinstance(name, str)
@@ -163,8 +167,9 @@ def read_profile(path):
     if set(packages.get("rc", {})) - set(packages.get("install", [])):
         raise ValueError("Include each pinned package in packages.install.")
     browser = profile.get("browser", {})
-    if "manager" in profile.get("files", {}) and "folio" not in packages.get("install", []):
-        raise ValueError("Include folio in packages.install.")
+    for key, name in (("manager", "folio"), ("reader", "readest")):
+        if key in profile.get("files", {}) and name not in packages.get("install", []):
+            raise ValueError(f"Include {name} in packages.install.")
     if browser and not browser.get("default"):
         raise ValueError("Set browser.default for the browser profile.")
     if set(packages.get("install", [])) & set(packages.get("remove", [])):

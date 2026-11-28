@@ -1,5 +1,7 @@
 """Set file associations and route Omarchy file actions to Folio."""
 
+import re
+import subprocess
 from pathlib import Path
 
 
@@ -28,6 +30,12 @@ def file_defaults(path, settings, write):
     defaults = {}
     if "manager" in settings:
         defaults["inode/directory"] = settings["manager"]
+    if "reader" in settings:
+        defaults.update(
+            dict.fromkeys(
+                ("application/pdf", "application/epub+zip"), settings["reader"]
+            )
+        )
     if not defaults:
         return False
     text = path.read_text() if path.is_file() else ""
@@ -43,6 +51,26 @@ def file_portal(path, upstream, write):
 
 def file_manager(settings, upstream, write):
     changed = False
+    if "reader" in settings:
+        path = Path("/usr/share/applications") / settings["reader"]
+        # The stable package omits the file argument from its desktop entry.
+        text = re.sub(r"(?m)^Exec=readest[ \t]*$", "Exec=readest %F", path.read_text())
+        # Keep the existing text and Markdown handlers on a fresh desktop.
+        text = re.sub(
+            r"(?m)^MimeType=(.*)$",
+            lambda m: (
+                "MimeType="
+                + ";".join(
+                    t
+                    for t in m[1].split(";")
+                    if t not in ("text/plain", "text/markdown")
+                )
+            ),
+            text,
+        )
+        if write(path, text):
+            subprocess.run(["update-desktop-database", str(path.parent)], check=True)
+            changed = True
     if "manager" not in settings:
         return changed
 

@@ -7,6 +7,7 @@ Target = omarchy-settings
 Target = firefox
 Target = filesystem
 Target = folio
+Target = readest
 
 [Action]
 Description = Apply the Anserize desktop rules

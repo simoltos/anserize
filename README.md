@@ -8,6 +8,8 @@ Firefox replaces Chromium. The dock, shortcuts, and Omarchy web app commands ope
 
 Folio replaces Nautilus in the dock, file manager shortcuts, and Firefox file dialogs. On Omarchy 4.5.0, the profile uses one signed Folio package from the Omarchy release candidate channel. The installed system stays on the stable channel.
 
+Readest replaces Evince and Papers. It opens PDF and EPUB files by default.
+
 The system prepares the Copy URL, Download Video, and WhatsApp Slim add-ons. The unsigned files are in `/usr/local/lib/anserize/firefox/unsigned/` on the installed system. To install the add-ons automatically, put the Mozilla-signed files in `iso/firefox-addons/` before you apply the profile. Use the file names `copy-url.xpi`, `yt-dlp.xpi`, and `whatsapp-slim.xpi`.
 
 The desktop profile was tested with Omarchy 4.5.0 on the stable channel. The tests covered a system update and a reinstall of the `omarchy` and `omarchy-settings` packages. Omarchy 4.6.0-rc1 changes how it sets the default browser and loads regional shortcuts. That release requires a separate profile update and test.
@@ -52,7 +54,7 @@ The first run installs the ISO on an unencrypted 48 GiB virtual disk that grows 
 
 Anserize checks the SHA-256 of the ISO. The same contents open the same disk, even if the file name changes. New contents get a new disk. The last selected disk is at `vm/current/disk.qcow2`. If `iso/` is empty, `./try` opens that disk.
 
-Open `~/Samples` in the VM to compare the PDF viewers, edit two linked Markdown notes, or open a JPEG and an MP4. The files are in `vm/samples/` on the host. If your user or group ID differs from 1000, `try` uses `unshare` from util-linux to give the test user access to private files that you add on the host.
+Open `~/Samples` in Folio. Open `Reading.pdf` or `Reading.epub` to try Readest. The folder also contains two linked Markdown notes, a JPEG image, and an MP4 video. The files are in `vm/samples/` on the host. If your user or group ID differs from 1000, `try` uses `unshare` from util-linux to give the test user access to private files that you add on the host.
 
 ## Remove an ISO file
 
