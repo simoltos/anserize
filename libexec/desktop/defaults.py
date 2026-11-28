@@ -87,6 +87,8 @@ def set_defaults(profile, skel, upstream, local):
         for option, section in (
             ("terminals", "install.terminal."),
             ("terminals", "setup.default.terminal."),
+            ("browsers", "install.browser."),
+            ("browsers", "setup.default.browser."),
             ("dictation", "setup.default.dictation."),
         ):
             visible = menu.get(option)
@@ -107,6 +109,8 @@ def set_defaults(profile, skel, upstream, local):
                     del entries[key]["when"]
                     if not entries[key]:
                         del entries[key]
+        if menu.get("browsers") == ["firefox"] and "remove.browser.firefox" in stock:
+            entries.setdefault("remove.browser.firefox", {})["when"] = "false"
         if json_text(entries) != original:
             write(target, json_text(dict(sorted(entries.items()))))
 

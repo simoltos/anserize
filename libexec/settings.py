@@ -24,7 +24,7 @@ SECTIONS = {
     "workspace": {"default"},
     "starship": {"compact"},
     "dock": {"replace"},
-    "menu": {"terminals", "dictation"},
+    "menu": {"terminals", "browsers", "dictation"},
     "dictation": {"clear_if", "choose_model"},
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},

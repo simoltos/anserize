@@ -13,10 +13,12 @@ if __package__:
     from .agents import set_agents, set_login_feedback
     from .defaults import set_defaults
     from .firefox_addons import addon_settings, install_addons
+    from .firefox_desktop import set_browser_routes
 else:
     from agents import set_agents, set_login_feedback
     from defaults import set_defaults
     from firefox_addons import addon_settings, install_addons
+    from firefox_desktop import set_browser_routes
 
 LOCAL = Path("/usr/local/lib/anserize")
 UPSTREAM = Path("/usr/share/omarchy")
@@ -175,12 +177,19 @@ def firefox_rules(browser):
                 raise ValueError(f"Cannot identify the shell entry point in {path}.")
             changed |= write(path, text[: header.end()] + line + text[header.end() :])
 
-    for folder in (UPSTREAM / "default/firefox", Path("/usr/lib/firefox/distribution")):
+    upstream_policy = UPSTREAM / "default/firefox/policies.json"
+    defaults = json.loads(upstream_policy.read_text())["policies"] if upstream_policy.is_file() else {}
+    for folder in (upstream_policy.parent, Path("/usr/lib/firefox/distribution")):
         path = folder / "policies.json"
         data = json.loads(path.read_text()) if path.is_file() else {}
-        preferences = data.setdefault("policies", {}).setdefault("Preferences", {})
-        setting = {"Value": True, "Status": "default"}
         before = json.dumps(data)
+        policies = data.setdefault("policies", {})
+        for name, value in defaults.items():
+            policies.setdefault(name, value)
+        preferences = policies.setdefault("Preferences", {})
+        for name, value in defaults.get("Preferences", {}).items():
+            preferences.setdefault(name, value)
+        setting = {"Value": True, "Status": "default"}
         if preferences.get("browser.taskbarTabs.enabled") != setting:
             preferences["browser.taskbarTabs.enabled"] = setting
         installed_addons = addon_settings(browser.get("addons", []), LOCAL / "firefox")
@@ -275,6 +284,7 @@ def system_rules(policy):
     text = provision.read_text()
     if policy.get("browser"):
         changed |= firefox_rules(policy["browser"])
+        changed |= set_browser_routes(UPSTREAM, policy["defaults"].get("menu", {}), write)
         default = (
             "env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser "
         )
@@ -336,6 +346,9 @@ def install_policy(profile, source):
     changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
     changed |= write(
         LOCAL / "firefox_addons.py", (source / "firefox_addons.py").read_bytes()
+    )
+    changed |= write(
+        LOCAL / "firefox_desktop.py", (source / "firefox_desktop.py").read_bytes()
     )
     if defaults.get("starship", {}).get("compact"):
         changed |= write(LOCAL / "starship.toml", (source / "starship.toml").read_bytes())

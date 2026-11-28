@@ -23,6 +23,7 @@ GUEST_FILES = (
     "desktop/desktop.hook",
     "desktop/firefox-webapps",
     "desktop/firefox_addons.py",
+    "desktop/firefox_desktop.py",
 )
 
 
