@@ -24,8 +24,8 @@ SECTIONS = {
     "workspace": {"default"},
     "starship": {"compact"},
     "dock": {"replace"},
-    "menu": {"terminals"},
-    "dictation": {"clear_if"},
+    "menu": {"terminals", "dictation"},
+    "dictation": {"clear_if", "choose_model"},
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},
     "browser": {"default", "firefox_sites", "exclude_schemes", "addons"},
@@ -102,7 +102,11 @@ def read_profile(path):
             elif section == "workspace":
                 if value not in ("floating", "dwindle", "scrolling"):
                     raise ValueError("Use floating, dwindle, or scrolling for workspace.default.")
-            elif section == "starship" or (section == "agents" and key == "login_feedback"):
+            elif (section, key) in (
+                ("starship", "compact"),
+                ("agents", "login_feedback"),
+                ("dictation", "choose_model"),
+            ):
                 if type(value) is not bool:
                     raise ValueError(f"Use true or false for {section}.{key}.")
             elif section in ("packages", "menu", "agents"):

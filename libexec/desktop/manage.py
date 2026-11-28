@@ -259,6 +259,12 @@ def system_rules(policy):
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
     changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL)
+    if policy["defaults"].get("dictation", {}).get("choose_model"):
+        path = Path("/usr/bin/omarchy-install-dictation-voxtype")
+        text = path.read_text().replace("voxtype setup --download --no-post-install", "voxtype setup model")
+        prompt = '$(omarchy-i18n dictation.installVoxtype)'
+        question = '$(omarchy-i18n dictation.installVoxtype | sed -E \'s/ ?[(（]~150 ?(MB|Mo)[)）]//\')'
+        changed |= write(path, text.replace(prompt, question))
     excluded = policy.get("agents", {}).get("exclude", [])
     if excluded:
         changed |= set_agents(excluded, UPSTREAM, write)

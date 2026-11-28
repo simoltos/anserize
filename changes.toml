@@ -44,6 +44,8 @@ login_feedback = true
 
 [menu]
 terminals = ["ghostty"]
+dictation = ["voxtype"]
 
 [dictation]
 clear_if = "superwhisper"
+choose_model = true

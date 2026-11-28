@@ -78,19 +78,26 @@ def set_defaults(profile, skel, upstream, local):
             dock["pinned"] = desired
             write(target, json_text(shell))
 
-    visible = profile.get("menu", {}).get("terminals")
-    if visible is not None:
+    menu = profile.get("menu", {})
+    if menu:
         target = skel / "omarchy/extensions/omarchy-menu.jsonc"
         entries = jsonc(target.read_text()) if target.is_file() else {}
         original = json_text(entries)
         stock = jsonc((upstream / "default/omarchy/omarchy-menu.jsonc").read_text())
-        for section in ("install.terminal.", "setup.default.terminal."):
+        for option, section in (
+            ("terminals", "install.terminal."),
+            ("terminals", "setup.default.terminal."),
+            ("dictation", "setup.default.dictation."),
+        ):
+            visible = menu.get(option)
+            if visible is None:
+                continue
             choices = {
                 key.removeprefix(section) for key in stock if key.startswith(section)
             }
             if not choices or not set(visible).issubset(choices):
                 raise ValueError(
-                    f"The ISO does not have the selected terminal menu: {section}"
+                    f"The ISO does not have the selected menu: {section}"
                 )
             for name in choices:
                 key = section + name
