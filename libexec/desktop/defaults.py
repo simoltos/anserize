@@ -15,7 +15,7 @@ def json_text(data):
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
-def set_defaults(profile, skel, upstream):
+def set_defaults(profile, skel, upstream, local):
     changed = False
 
     def write(path, content):
@@ -108,4 +108,15 @@ def set_defaults(profile, skel, upstream):
     if clear is not None and target.is_file() and target.read_text().strip() == clear:
         target.unlink()
         changed = True
+
+    layout = profile.get("workspace", {}).get("default")
+    if layout:
+        write(
+            skel.parent / ".local/state/omarchy/workspace-layouts/default.lua",
+            f'o.workspace_mode({{ default = "{layout}" }})\n',
+        )
+    if profile.get("starship", {}).get("compact"):
+        prompt = (local / "starship.toml").read_text()
+        write(skel / "starship.toml", prompt)
+        write(upstream / "config/starship.toml", prompt)
     return changed

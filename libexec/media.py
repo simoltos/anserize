@@ -18,6 +18,7 @@ GUEST_FILES = (
     "install-packages",
     "desktop/manage.py",
     "desktop/defaults.py",
+    "desktop/starship.toml",
     "desktop/agents.py",
     "desktop/desktop.hook",
     "desktop/firefox-webapps",

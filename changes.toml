@@ -20,6 +20,12 @@ default = "com.mitchellh.ghostty.desktop"
 [ghostty]
 font_size_pt = 12
 
+[workspace]
+default = "floating"
+
+[starship]
+compact = true
+
 [dock.replace]
 foot = "com.mitchellh.ghostty"
 chromium = "firefox"

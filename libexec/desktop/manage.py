@@ -227,7 +227,7 @@ def system_rules(policy):
     ):
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
-    changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM)
+    changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL)
     excluded = policy.get("agents", {}).get("exclude", [])
     if excluded:
         changed |= set_agents(excluded, UPSTREAM, write)
@@ -281,7 +281,7 @@ def install_policy(profile, source):
     agents = profile.get("agents", {})
     defaults = {
         k: profile[k]
-        for k in ("terminal", "ghostty", "dock", "menu", "dictation")
+        for k in ("terminal", "ghostty", "workspace", "starship", "dock", "menu", "dictation")
         if k in profile
     }
     if not (removed or hosts or browser or agents or defaults or RULES.exists()):
@@ -300,6 +300,8 @@ def install_policy(profile, source):
     changed |= write(
         LOCAL / "firefox_addons.py", (source / "firefox_addons.py").read_bytes()
     )
+    if defaults.get("starship", {}).get("compact"):
+        changed |= write(LOCAL / "starship.toml", (source / "starship.toml").read_bytes())
     if browser:
         changed |= write(
             LOCAL / "firefox-webapps", (source / "firefox-webapps").read_bytes(), 0o755

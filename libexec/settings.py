@@ -21,6 +21,8 @@ SECTIONS = {
     "packages": {"install", "remove"},
     "terminal": {"default"},
     "ghostty": {"font_size_pt"},
+    "workspace": {"default"},
+    "starship": {"compact"},
     "dock": {"replace"},
     "menu": {"terminals"},
     "dictation": {"clear_if"},
@@ -97,9 +99,12 @@ def read_profile(path):
                 ):
                     raise ValueError("Use DNS names for bindings.exclude_web_hosts.")
                 options[key] = sorted(set(value))
-            elif section == "agents" and key == "login_feedback":
+            elif section == "workspace":
+                if value not in ("floating", "dwindle", "scrolling"):
+                    raise ValueError("Use floating, dwindle, or scrolling for workspace.default.")
+            elif section == "starship" or (section == "agents" and key == "login_feedback"):
                 if type(value) is not bool:
-                    raise ValueError("Use true or false for agents.login_feedback.")
+                    raise ValueError(f"Use true or false for {section}.{key}.")
             elif section in ("packages", "menu", "agents"):
                 if not isinstance(value, list):
                     raise ValueError(f"Use a list for {section}.{key}.")
