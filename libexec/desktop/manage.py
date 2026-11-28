@@ -14,11 +14,13 @@ if __package__:
     from .defaults import set_defaults
     from .firefox_addons import addon_settings, install_addons
     from .firefox_desktop import set_browser_routes
+    from .neovim import remove_omarchy_nvim, set_stock_neovim
 else:
     from agents import set_agents, set_login_feedback
     from defaults import set_defaults
     from firefox_addons import addon_settings, install_addons
     from firefox_desktop import set_browser_routes
+    from neovim import remove_omarchy_nvim, set_stock_neovim
 
 LOCAL = Path("/usr/local/lib/anserize")
 UPSTREAM = Path("/usr/share/omarchy")
@@ -268,6 +270,8 @@ def system_rules(policy):
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
     changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL)
+    if policy["defaults"].get("editor", {}).get("stock_neovim"):
+        changed |= set_stock_neovim(LOCAL, write)
     if policy["defaults"].get("dictation", {}).get("choose_model"):
         path = Path("/usr/bin/omarchy-install-dictation-voxtype")
         text = path.read_text().replace("voxtype setup --download --no-post-install", "voxtype setup model")
@@ -328,7 +332,7 @@ def install_policy(profile, source):
     agents = profile.get("agents", {})
     defaults = {
         k: profile[k]
-        for k in ("terminal", "ghostty", "workspace", "starship", "dock", "menu", "dictation")
+        for k in ("terminal", "ghostty", "workspace", "starship", "editor", "dock", "menu", "dictation")
         if k in profile
     }
     if not (removed or hosts or browser or agents or defaults or RULES.exists()):
@@ -344,6 +348,7 @@ def install_policy(profile, source):
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
     changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
     changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
+    changed |= write(LOCAL / "neovim.py", (source / "neovim.py").read_bytes())
     changed |= write(
         LOCAL / "firefox_addons.py", (source / "firefox_addons.py").read_bytes()
     )
@@ -382,11 +387,14 @@ if __name__ == "__main__":
         rules = json.loads(RULES.read_text())
         if sys.argv[1:] == ["system"]:
             system_rules(rules)
+        elif sys.argv[1:] == ["stock-neovim"]:
+            if rules["defaults"].get("editor", {}).get("stock_neovim"):
+                remove_omarchy_nvim()
         elif sys.argv[1:] == ["user"]:
             user_rules(rules, Path.home())
             if rules.get("browser"):
                 subprocess.run([LOCAL / "firefox-webapps", "prune"], check=True)
         else:
-            raise ValueError("Use system or user.")
-    except (OSError, ValueError) as exc:
+            raise ValueError("Use system, stock-neovim, or user.")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(f"Cannot apply the Anserize desktop rules: {exc}")

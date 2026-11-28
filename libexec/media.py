@@ -20,6 +20,7 @@ GUEST_FILES = (
     "desktop/defaults.py",
     "desktop/starship.toml",
     "desktop/agents.py",
+    "desktop/neovim.py",
     "desktop/desktop.hook",
     "desktop/firefox-webapps",
     "desktop/firefox_addons.py",

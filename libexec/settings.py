@@ -23,6 +23,7 @@ SECTIONS = {
     "ghostty": {"font_size_pt"},
     "workspace": {"default"},
     "starship": {"compact"},
+    "editor": {"stock_neovim"},
     "dock": {"replace"},
     "menu": {"terminals", "browsers", "dictation"},
     "dictation": {"clear_if", "choose_model"},
@@ -104,6 +105,7 @@ def read_profile(path):
                     raise ValueError("Use floating, dwindle, or scrolling for workspace.default.")
             elif (section, key) in (
                 ("starship", "compact"),
+                ("editor", "stock_neovim"),
                 ("agents", "login_feedback"),
                 ("dictation", "choose_model"),
             ):
@@ -146,6 +148,10 @@ def read_profile(path):
         raise ValueError("Set browser.default for the browser profile.")
     if set(packages.get("install", [])) & set(packages.get("remove", [])):
         raise ValueError("A package cannot be in both lists.")
+    if profile.get("editor", {}).get("stock_neovim") and (
+        "neovim" not in packages.get("install", []) or "omarchy-nvim" in packages.get("remove", [])
+    ):
+        raise ValueError("Install neovim and let the stock Neovim setup remove omarchy-nvim during system finalization.")
     return profile
 
 

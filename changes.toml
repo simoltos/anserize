@@ -1,5 +1,5 @@
 [packages]
-install = ["ghostty", "firefox"]
+install = ["ghostty", "firefox", "neovim"]
 remove = ["superwhisper-bin", "foot", "moonlight-qt", "chromium"]
 
 [applications]
@@ -25,6 +25,9 @@ default = "floating"
 
 [starship]
 compact = true
+
+[editor]
+stock_neovim = true
 
 [dock.replace]
 foot = "com.mitchellh.ghostty"
