@@ -159,6 +159,51 @@ def seed():
                 pass
 
 
+def prune():
+    profile = default_profile()
+    if not profile:
+        return
+    registry = profile / "taskbartabs/taskbartabs.json"
+    if not registry.is_file() or registry.is_symlink():
+        return
+    policy = json.loads(RULES.read_text())
+    removed = set(policy["remove"])
+    hosts = set(policy["exclude_hosts"])
+    if not removed or not hosts:
+        return
+    with (profile / ".parentlock").open("a+b") as lock:
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        data = json.loads(registry.read_text())
+        if data.get("version") != 1:
+            return
+        records = data["taskbarTabs"]
+        kept = []
+        for app in records:
+            url = app["startUrl"]
+            shortcut = app.get("shortcutRelativePath")
+            bundled = (
+                shortcut in removed
+                and shortcut == app.get("name", "") + ".desktop"
+                and urlsplit(url).hostname in hosts
+                and app.get("id") == str(uuid5(NAMESPACE_URL, url))
+                and app.get("userContextId") == 0
+            )
+            if not bundled:
+                kept.append(app)
+        if kept != records:
+            data["taskbarTabs"] = kept
+            with tempfile.NamedTemporaryFile(dir=registry.parent, mode="w", delete=False) as stage:
+                try:
+                    json.dump(data, stage)
+                    stage.flush()
+                    os.replace(stage.name, registry)
+                finally:
+                    Path(stage.name).unlink(missing_ok=True)
+
+
 def find_app(profile, url):
     if not profile:
         return None
@@ -229,11 +274,14 @@ def focus_window(window_class):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("seed", "open", "focus", "class"))
+    parser.add_argument("action", choices=("seed", "prune", "open", "focus", "class"))
     parser.add_argument("url", nargs="?")
     args = parser.parse_args()
     if args.action == "seed":
         seed()
+        return
+    if args.action == "prune":
+        prune()
         return
     if not args.url:
         parser.error("a URL is required")

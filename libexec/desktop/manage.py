@@ -10,8 +10,10 @@ import tempfile
 from pathlib import Path
 
 if __package__:
+    from .agents import set_agents
     from .defaults import set_defaults
 else:
+    from agents import set_agents
     from defaults import set_defaults
 
 LOCAL = Path("/usr/local/lib/anserize")
@@ -217,6 +219,9 @@ def system_rules(policy):
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
     changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM)
+    excluded = policy.get("agents", {}).get("exclude", [])
+    if excluded:
+        changed |= set_agents(excluded, UPSTREAM, write)
     changed |= web_bindings(policy)
     provision = Path("/usr/bin/omarchy-provision-user")
     text = provision.read_text()
@@ -262,22 +267,25 @@ def install_policy(profile, source):
     removed = profile.get("applications", {}).get("remove", [])
     hosts = profile.get("bindings", {}).get("exclude_web_hosts", [])
     browser = profile.get("browser", {})
+    agents = profile.get("agents", {})
     defaults = {
         k: profile[k]
         for k in ("terminal", "ghostty", "dock", "menu", "dictation")
         if k in profile
     }
-    if not (removed or hosts or browser or defaults or RULES.exists()):
+    if not (removed or hosts or browser or agents or defaults or RULES.exists()):
         return False
     policy = {
         "remove": removed,
         "exclude_hosts": hosts,
         "browser": browser,
+        "agents": agents,
         "defaults": defaults,
         "replace_pins": profile.get("dock", {}).get("replace", {}),
     }
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
     changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
+    changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
     if browser:
         changed |= write(
             LOCAL / "firefox-webapps", (source / "firefox-webapps").read_bytes(), 0o755
@@ -303,6 +311,8 @@ if __name__ == "__main__":
             system_rules(rules)
         elif sys.argv[1:] == ["user"]:
             user_rules(rules, Path.home())
+            if rules.get("browser"):
+                subprocess.run([LOCAL / "firefox-webapps", "prune"], check=True)
         else:
             raise ValueError("Use system or user.")
     except (OSError, ValueError) as exc:

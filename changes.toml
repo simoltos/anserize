@@ -4,13 +4,13 @@ remove = ["superwhisper-bin", "foot", "moonlight-qt", "chromium"]
 
 [applications]
 remove = [
-  "foot.desktop", "Basecamp.desktop", "Discord.desktop", "Zoom.desktop", "HEY.desktop",
+  "foot.desktop", "Basecamp.desktop", "Discord.desktop", "Zoom.desktop", "HEY.desktop", "Grok.desktop",
   "Google Contacts.desktop", "Google Maps.desktop", "Google Messages.desktop", "Google Photos.desktop",
 ]
 
 [bindings]
 exclude_web_hosts = [
-  "app.hey.com", "launchpad.37signals.com", "discord.com", "app.zoom.us",
+  "app.hey.com", "launchpad.37signals.com", "discord.com", "app.zoom.us", "grok.com",
   "contacts.google.com", "maps.google.com", "messages.google.com", "photos.google.com",
 ]
 
@@ -30,7 +30,9 @@ exclude_schemes = ["mailto"]
 
 [browser.firefox_sites]
 ChatGPT = "https://chatgpt.com"
-Grok = "https://grok.com"
+
+[agents]
+exclude = ["grok", "grokbot"]
 
 [menu]
 terminals = ["ghostty"]

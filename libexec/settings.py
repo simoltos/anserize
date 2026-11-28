@@ -22,6 +22,7 @@ SECTIONS = {
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},
     "browser": {"default", "firefox_sites", "exclude_schemes"},
+    "agents": {"exclude"},
 }
 
 
@@ -83,11 +84,13 @@ def read_profile(path):
                 ):
                     raise ValueError("Use DNS names for bindings.exclude_web_hosts.")
                 options[key] = sorted(set(value))
-            elif section in ("packages", "menu"):
+            elif section in ("packages", "menu", "agents"):
                 if not isinstance(value, list):
                     raise ValueError(f"Use a list for {section}.{key}.")
                 for item in value:
                     identifier(item, PACKAGE if section == "packages" else IDENTIFIER)
+                if section == "agents" and set(value) - {"grok", "grokbot"}:
+                    raise ValueError("The supported agent exclusions are grok and grokbot.")
                 options[key] = sorted(set(value))
             elif section == "dock":
                 if not isinstance(value, dict):
