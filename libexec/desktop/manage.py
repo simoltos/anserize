@@ -218,8 +218,39 @@ def firefox_rules(browser):
     return changed
 
 
+def terminal_rules(policy):
+    desktop = policy["defaults"].get("terminal", {}).get("default")
+    if not desktop:
+        return False
+    changed = False
+    for folder in (UPSTREAM / "default/xdg-terminal-exec", Path("/usr/share/xdg-terminal-exec")):
+        path = folder / "hyprland-xdg-terminals.list"
+        if not path.is_file():
+            continue
+        comments, terminals = [], []
+        for line in path.read_text().splitlines():
+            if line.lstrip().startswith("#"):
+                comments.append(line)
+            elif line.strip() and line.strip() != desktop and line.strip() not in policy["remove"]:
+                terminals.append(line)
+        changed |= write(path, "\n".join([*comments, desktop, *terminals]) + "\n")
+
+    if "foot.desktop" in policy["remove"]:
+        foot = UPSTREAM / "applications/foot.desktop"
+        if foot.is_file():
+            changed |= write(UPSTREAM / "default/applications/foot.desktop", foot.read_bytes())
+        script = Path("/usr/bin/omarchy-install-terminal")
+        old = '    cp "$OMARCHY_PATH/applications/$desktop_id" ~/.local/share/applications/'
+        new = '''    source="$OMARCHY_PATH/default/applications/$desktop_id"
+    [[ -f $source ]] || source="/usr/share/applications/$desktop_id"
+    cp "$source" ~/.local/share/applications/'''
+        changed |= write(script, script.read_text().replace(old, new))
+    return changed
+
+
 def system_rules(policy):
-    changed = remove_entries(UPSTREAM / "applications", policy["remove"])
+    changed = terminal_rules(policy)
+    changed |= remove_entries(UPSTREAM / "applications", policy["remove"])
     changed |= user_rules(policy, Path("/etc/skel"))
     for path in (
         UPSTREAM / "default/applications/mimeapps.list",
