@@ -27,7 +27,7 @@ SECTIONS = {
     "applications": {"remove"},
     "bindings": {"exclude_web_hosts"},
     "browser": {"default", "firefox_sites", "exclude_schemes", "addons"},
-    "agents": {"exclude"},
+    "agents": {"exclude", "login_feedback"},
 }
 
 
@@ -97,6 +97,9 @@ def read_profile(path):
                 ):
                     raise ValueError("Use DNS names for bindings.exclude_web_hosts.")
                 options[key] = sorted(set(value))
+            elif section == "agents" and key == "login_feedback":
+                if type(value) is not bool:
+                    raise ValueError("Use true or false for agents.login_feedback.")
             elif section in ("packages", "menu", "agents"):
                 if not isinstance(value, list):
                     raise ValueError(f"Use a list for {section}.{key}.")

@@ -5,6 +5,63 @@ import re
 from pathlib import Path
 
 
+def set_login_feedback(write):
+    path = Path("/usr/bin/omarchy-agent-account-add")
+    text = path.read_text()
+    # Backport the 4.5 helper. Let newer installation logic take over.
+    stock = '''if omarchy-cmd-missing "$provider"; then
+  say "$(omarchy-i18n agents.installingCli "$name")"
+  if [[ $events == "true" ]]; then
+    mise use -g "$package" >/dev/null 2>&1 || fail "$(omarchy-i18n agents.installCliFailed "$name")"
+  else
+    mise use -g "$package" || exit 1
+  fi
+fi
+'''
+    if stock not in text:
+        return False
+    setup = '''cli_missing() {
+  local mise_data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+  local command directory
+  command=$(type -P "$provider") || return 0
+  case "$command" in
+    "$mise_data"/shims/*|"$mise_data"/command-wrappers/bin/*) ;;
+    *) return 1 ;;
+  esac
+  mise where "$package" >/dev/null 2>&1 && return 1
+
+  local IFS=:
+  for directory in $PATH; do
+    case "$directory" in
+      "$mise_data"/shims|"$mise_data"/command-wrappers/bin) continue ;;
+    esac
+    [[ -x "${directory:-.}/$provider" && -f "${directory:-.}/$provider" ]] && return 1
+  done
+  return 0
+}
+
+if cli_missing; then
+  say "$(omarchy-i18n agents.installingCli "$name")"
+  install=(mise use -g "$package")
+  if omarchy-mise-default-tools declares "$package"; then
+    install=(mise install "$package")
+  fi
+  if [[ $events == "true" ]]; then
+    interruptible "${install[@]}" >/dev/null 2>&1 || fail "$(omarchy-i18n agents.installCliFailed "$name")"
+  else
+    interruptible "${install[@]}" || exit 1
+  fi
+fi
+'''
+    text = text.replace(stock, setup, 1)
+    text = re.sub(
+        r'(?m)^([ \t]+interruptible env [^\n]+ "\$\{login_command\[@\]\}")(?= \|\||$)',
+        r"\1 2>&1",
+        text,
+    )
+    return write(path, text)
+
+
 def set_agents(excluded, upstream, write):
     folder = upstream / "shell/plugins/agents"
     path = folder / "Panel.qml"

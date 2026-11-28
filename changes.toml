@@ -34,6 +34,7 @@ ChatGPT = "https://chatgpt.com"
 
 [agents]
 exclude = ["grok", "grokbot"]
+login_feedback = true
 
 [menu]
 terminals = ["ghostty"]

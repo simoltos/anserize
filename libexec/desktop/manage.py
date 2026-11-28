@@ -10,11 +10,11 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .agents import set_agents
+    from .agents import set_agents, set_login_feedback
     from .defaults import set_defaults
     from .firefox_addons import addon_settings, install_addons
 else:
-    from agents import set_agents
+    from agents import set_agents, set_login_feedback
     from defaults import set_defaults
     from firefox_addons import addon_settings, install_addons
 
@@ -231,6 +231,8 @@ def system_rules(policy):
     excluded = policy.get("agents", {}).get("exclude", [])
     if excluded:
         changed |= set_agents(excluded, UPSTREAM, write)
+    if policy.get("agents", {}).get("login_feedback"):
+        changed |= set_login_feedback(write)
     changed |= web_bindings(policy)
     provision = Path("/usr/bin/omarchy-provision-user")
     text = provision.read_text()
