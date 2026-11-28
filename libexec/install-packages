@@ -26,6 +26,21 @@ cleanup() {
   if [[ -n $sync_created ]]; then rmdir /var/lib/pacman/sync; fi
 }
 trap cleanup EXIT
+shopt -s nullglob
+pinned=(/mnt/anserize-input/pinned/*.pkg.tar.zst)
+pin_config="$scratch/pinned.conf"
+: > "$pin_config"
+if ((${#pinned[@]})); then
+  mkdir -p "$scratch/pinned"
+  ln -s /mnt/anserize-input/pinned/* "$scratch/pinned/"
+  repo-add -q --include-sigs "$scratch/pinned/anserize-pinned.db.tar.gz" "${pinned[@]}"
+  cp "$scratch/pinned/anserize-pinned.db.tar.gz" /var/lib/pacman/sync/anserize-pinned.db
+  cat > "$pin_config" <<CONF
+[anserize-pinned]
+Server = file://$scratch/pinned
+SigLevel = Required DatabaseOptional
+CONF
+fi
 cat >"$scratch/cache.conf" <<CONF
 [options]
 Architecture = auto
@@ -33,11 +48,9 @@ GPGDir = $keys
 CacheDir = $cache
 SigLevel = Required DatabaseOptional
 LocalFileSigLevel = Required
-[anserize]
-Server = file://$cache
+Include = $pin_config
 CONF
 archives=()
-shopt -s nullglob
 for signature in "$cache"/*.pkg.tar.*.sig; do
   archive=${signature%.sig}
   if [[ -f $archive ]]; then archives+=("$archive"); fi
@@ -45,6 +58,12 @@ done
 if (("${#archives[@]}")); then
   repo-add -q -p --include-sigs "$scratch/anserize.db.tar.gz" "${archives[@]}"
   cp "$scratch/anserize.db.tar.gz" /var/lib/pacman/sync/anserize.db
+  cat >>"$scratch/cache.conf" <<CONF
+[anserize]
+Server = file://$cache
+CONF
+fi
+if ((${#pinned[@]} || ${#archives[@]})); then
   if pacman --config "$scratch/cache.conf" -Sp --needed -- "$@" > /dev/null; then
     pacman --config "$scratch/cache.conf" -S --needed --noconfirm -- "$@"
     exit 0
@@ -76,6 +95,7 @@ sed -E -e "s|/etc/pacman.d/mirrorlist|$scratch/mirrorlist|g" \
   -e '/^\[options\]/a SigLevel = PackageRequired PackageTrustedOnly' \
   -e '/^[[:space:]]*SigLevel[[:space:]]*=/s/$/ PackageRequired PackageTrustedOnly/' \
   "$templates/pacman-$channel.conf" >"$scratch/online.conf"
+sed -i "/^\[omarchy\]/i Include = $pin_config" "$scratch/online.conf"
 cp "$templates/mirrorlist-$channel" "$scratch/mirrorlist"
 options=(--config "$scratch/online.conf" --gpgdir "$keys" --cachedir "$cache")
 pacman "${options[@]}" -Sy --noconfirm

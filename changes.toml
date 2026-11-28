@@ -1,11 +1,19 @@
 [packages]
-install = ["ghostty", "firefox", "neovim"]
-remove = ["superwhisper-bin", "foot", "moonlight-qt", "chromium"]
+install = ["ghostty", "firefox", "neovim", "folio", "gvfs-smb", "gvfs-nfs", "poppler"]
+remove = ["superwhisper-bin", "foot", "moonlight-qt", "chromium", "nautilus", "nautilus-python"]
+
+[packages.rc.folio]
+version = "0.7.5-2"
+sha256 = "e8d00f712c0310fec15022f43d398ff99bb86b113178814e8c60c8d190b80496"
+
+[files]
+manager = "folio.desktop"
 
 [applications]
 remove = [
   "foot.desktop", "Basecamp.desktop", "Discord.desktop", "Zoom.desktop", "HEY.desktop", "Grok.desktop",
   "Google Contacts.desktop", "Google Maps.desktop", "Google Messages.desktop", "Google Photos.desktop",
+  "org.gnome.Nautilus.desktop",
 ]
 
 [bindings]
@@ -35,6 +43,7 @@ desktop = true
 [dock.replace]
 foot = "com.mitchellh.ghostty"
 chromium = "firefox"
+"org.gnome.Nautilus" = "folio"
 
 [browser]
 default = "firefox.desktop"

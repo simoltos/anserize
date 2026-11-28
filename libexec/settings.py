@@ -18,13 +18,14 @@ else:
 PACKAGE = re.compile(r"[a-z0-9@_+][a-z0-9@._+\-]*")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+@\-]*")
 SECTIONS = {
-    "packages": {"install", "remove"},
+    "packages": {"install", "remove", "rc"},
     "terminal": {"default"},
     "ghostty": {"font_size_pt"},
     "workspace": {"default"},
     "starship": {"compact"},
     "editor": {"stock_neovim"},
     "branding": {"desktop"},
+    "files": {"manager"},
     "dock": {"replace"},
     "menu": {"terminals", "browsers", "dictation"},
     "dictation": {"clear_if", "choose_model"},
@@ -49,7 +50,16 @@ def read_profile(path):
         for key, value in options.items():
             if key not in SECTIONS[section]:
                 raise ValueError(f"Invalid setting: {section}.{key}")
-            if section == "browser" and key == "firefox_sites":
+            if section == "packages" and key == "rc":
+                if not isinstance(value, dict):
+                    raise ValueError("Use a table for packages.rc.")
+                for name, pin in value.items():
+                    identifier(name, PACKAGE)
+                    if not isinstance(pin, dict) or set(pin) != {"version", "sha256"}:
+                        raise ValueError(f"Set a version and SHA-256 for {name}.")
+                    identifier(pin["version"], re.compile(r"[0-9][A-Za-z0-9._+~-]*"))
+                    identifier(pin["sha256"], re.compile(r"[0-9a-f]{64}"))
+            elif section == "browser" and key == "firefox_sites":
                 if not isinstance(value, dict):
                     raise ValueError(
                         "Use a table of names and URLs for browser.firefox_sites."
@@ -83,6 +93,9 @@ def read_profile(path):
                     raise ValueError(
                         "The supported browser profile is firefox.desktop."
                     )
+            elif section == "files":
+                if value != "folio.desktop":
+                    raise ValueError("Use folio.desktop for files.manager.")
             elif section == "applications":
                 if not isinstance(value, list) or not all(
                     isinstance(name, str)
@@ -147,7 +160,11 @@ def read_profile(path):
                 if section == "terminal" and not value.endswith(".desktop"):
                     raise ValueError("Use a desktop entry ID for terminal.default.")
     packages = profile.get("packages", {})
+    if set(packages.get("rc", {})) - set(packages.get("install", [])):
+        raise ValueError("Include each pinned package in packages.install.")
     browser = profile.get("browser", {})
+    if "manager" in profile.get("files", {}) and "folio" not in packages.get("install", []):
+        raise ValueError("Include folio in packages.install.")
     if browser and not browser.get("default"):
         raise ValueError("Set browser.default for the browser profile.")
     if set(packages.get("install", [])) & set(packages.get("remove", [])):
@@ -192,15 +209,37 @@ def configure():
     missing = sorted(wanted - installed)
     implicit = sorted((wanted & installed) - package_names("-Qqe")) if wanted else []
     drop = sorted(removed & installed)
-    if missing:
-        subprocess.run(["bash", media / "install-packages", *missing], check=True)
+    remaining = drop
     if implicit:
         subprocess.run(["pacman", "-D", "--asexplicit", *implicit], check=True)
-    if drop:
-        subprocess.run(["pacman", "-Rns", "--noconfirm", "--", *drop], check=True)
+    # Both file managers own the same D-Bus activation file. Make the switch
+    # inside the private build disk before installing the replacement package.
+    if "folio" in wanted and "nautilus" in drop:
+        early = sorted({"nautilus", "nautilus-python"} & set(drop))
+        subprocess.run(["pacman", "-R", "--noconfirm", "--", *early], check=True)
+        remaining = [p for p in drop if p not in early]
+    for name, pin in settings.get("rc", {}).items():
+        if name in installed:
+            current = subprocess.check_output(
+                ["pacman", "-Q", name], text=True
+            ).split()[1]
+            if current != pin["version"]:
+                missing.append(name)
+    if missing:
+        subprocess.run(["bash", media / "install-packages", *missing], check=True)
+    if remaining:
+        subprocess.run(["pacman", "-Rns", "--noconfirm", "--", *remaining], check=True)
     installed = package_names("-Qq")
     if wanted - installed or removed & installed:
         raise ValueError("The package selection does not match the profile.")
+    for name, pin in settings.get("rc", {}).items():
+        if (
+            subprocess.check_output(["pacman", "-Q", name], text=True).split()[1]
+            != pin["version"]
+        ):
+            raise ValueError(
+                f"The installed version of {name} does not match packages.rc."
+            )
     desktop = profile.get("terminal", {}).get("default")
     if desktop:
         check_terminal(desktop)

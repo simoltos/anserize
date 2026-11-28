@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 ARCH = "arch/x86_64"
 BOOT = "arch/boot/x86_64"
@@ -17,6 +18,7 @@ GUEST_FILES = (
     "settings.py",
     "install-packages",
     "desktop/manage.py",
+    "desktop/files.py",
     "desktop/defaults.py",
     "desktop/starship.toml",
     "desktop/agents.py",
@@ -217,6 +219,60 @@ def qemu_path(path):
     return str(path).replace(",", ",,")
 
 
+def rc_archives(profile, cache):
+    files = {}
+    for name, pin in profile.get("packages", {}).get("rc", {}).items():
+        filename = f"{name}-{pin['version']}-x86_64.pkg.tar.zst"
+        directory = cache / "pinned" / pin["sha256"]
+        directory.mkdir(parents=True, exist_ok=True)
+        archive = directory / filename
+        signature = directory / (filename + ".sig")
+        verifier = ["gpgv", "--keyring", LIB / "omarchy.gpg"]
+        cached = (
+            archive.is_file()
+            and signature.is_file()
+            and digest(archive) == pin["sha256"]
+        )
+        if cached:
+            cached = (
+                subprocess.run(
+                    [*verifier, signature, archive],
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                ).returncode
+                == 0
+            )
+        if not cached:
+            with tempfile.TemporaryDirectory(dir=directory) as stage:
+                for target in (archive, signature):
+                    url = "https://pkgs.omarchy.org/rc/x86_64/" + target.name
+                    run(
+                        "curl",
+                        "-fsSL",
+                        "--proto",
+                        "=https",
+                        "--proto-redir",
+                        "=https",
+                        "--retry",
+                        "2",
+                        "--max-time",
+                        "120",
+                        "-o",
+                        Path(stage) / target.name,
+                        url,
+                    )
+                incoming = Path(stage) / filename
+                signed = Path(stage) / signature.name
+                if digest(incoming) != pin["sha256"]:
+                    raise ValueError(f"The archive checksum does not match for {name}.")
+                run(*verifier, signed, incoming)
+                signed.replace(signature)
+                incoming.replace(archive)
+        for target in (archive, signature):
+            files["pinned/" + target.name] = target
+    return files
+
+
 def configure(iso, raw, profile, cache, kernel, date, work):
     for name in (f"vmlinuz-{kernel}", f"initramfs-{kernel}.img"):
         extract(iso, f"{BOOT}/{name}", work / name)
@@ -236,6 +292,7 @@ def configure(iso, raw, profile, cache, kernel, date, work):
         "-graft-points",
         f"profile.json={declaration}",
         *(f"{name}={path}" for name, path in guest_files(profile).items()),
+        *(f"{name}={path}" for name, path in rc_archives(profile, cache).items()),
     )
     uuid = "-".join([date[:4], *[date[n : n + 2] for n in range(4, 16, 2)]])
     cmdline = " ".join(

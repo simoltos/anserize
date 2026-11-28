@@ -13,6 +13,7 @@ if __package__:
     from .agents import set_agents, set_login_feedback
     from .branding import brand_home, set_branding
     from .defaults import set_defaults
+    from .files import file_defaults, file_manager, file_portal
     from .firefox_addons import addon_settings, install_addons
     from .firefox_desktop import set_browser_routes
     from .neovim import remove_omarchy_nvim, set_stock_neovim
@@ -20,6 +21,7 @@ else:
     from agents import set_agents, set_login_feedback
     from branding import brand_home, set_branding
     from defaults import set_defaults
+    from files import file_defaults, file_manager, file_portal
     from firefox_addons import addon_settings, install_addons
     from firefox_desktop import set_browser_routes
     from neovim import remove_omarchy_nvim, set_stock_neovim
@@ -115,6 +117,11 @@ def user_rules(policy, home):
     for path in [apps / "mimeapps.list", *(home / ".config").glob("*mimeapps.list")]:
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(home / ".config/omarchy/shell.json", policy)
+    files = policy.get("files", {})
+    if files.get("manager"):
+        changed |= file_portal(
+            home / ".config/xdg-desktop-portal/hyprland-portals.conf", UPSTREAM, write
+        )
     return changed
 
 
@@ -147,7 +154,7 @@ end }, { __index = upstream })
     return write(path, text)
 
 
-def firefox_rules(browser):
+def firefox_rules(browser, files):
     helper = str(LOCAL / "firefox-webapps")
     changed = False
     # GIO also selects registered handlers as fallbacks when no default is set.
@@ -200,6 +207,11 @@ def firefox_rules(browser):
         setting = {"Value": True, "Status": "default"}
         if preferences.get("browser.taskbarTabs.enabled") != setting:
             preferences["browser.taskbarTabs.enabled"] = setting
+        if files.get("manager") == "folio.desktop":
+            preferences["widget.use-xdg-desktop-portal.file-picker"] = {
+                "Value": 1,
+                "Status": "default",
+            }
         installed_addons = addon_settings(browser.get("addons", []), LOCAL / "firefox")
         if installed_addons:
             data["policies"].setdefault("ExtensionSettings", {}).update(
@@ -283,6 +295,9 @@ def system_rules(policy):
         Path("/usr/share/applications/mimeapps.list"),
     ):
         changed |= mime_defaults(path, policy)
+        changed |= file_defaults(path, policy.get("files", {}), write)
+    if policy.get("files"):
+        changed |= file_manager(policy["files"], UPSTREAM, write)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
     changed |= set_defaults(
         policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL
@@ -306,7 +321,7 @@ def system_rules(policy):
     provision = Path("/usr/bin/omarchy-provision-user")
     text = provision.read_text()
     if policy.get("browser"):
-        changed |= firefox_rules(policy["browser"])
+        changed |= firefox_rules(policy["browser"], policy.get("files", {}))
         changed |= set_browser_routes(
             UPSTREAM, policy["defaults"].get("menu", {}), write
         )
@@ -353,6 +368,7 @@ def install_policy(profile, source):
     hosts = profile.get("bindings", {}).get("exclude_web_hosts", [])
     browser = profile.get("browser", {})
     agents = profile.get("agents", {})
+    files = profile.get("files", {})
     branding = profile.get("branding", {})
     defaults = {
         k: profile[k]
@@ -369,7 +385,14 @@ def install_policy(profile, source):
         if k in profile
     }
     if not (
-        removed or hosts or browser or agents or branding or defaults or RULES.exists()
+        removed
+        or hosts
+        or browser
+        or agents
+        or branding
+        or files
+        or defaults
+        or RULES.exists()
     ):
         return False
     policy = {
@@ -377,12 +400,14 @@ def install_policy(profile, source):
         "exclude_hosts": hosts,
         "browser": browser,
         "agents": agents,
+        "files": files,
         "branding": branding,
         "defaults": defaults,
         "replace_pins": profile.get("dock", {}).get("replace", {}),
     }
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
     changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
+    changed |= write(LOCAL / "files.py", (source / "files.py").read_bytes())
     changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
     changed |= write(LOCAL / "branding.py", (source / "branding.py").read_bytes())
     if branding.get("desktop"):
