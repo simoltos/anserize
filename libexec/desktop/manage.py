@@ -11,12 +11,14 @@ from pathlib import Path
 
 if __package__:
     from .agents import set_agents, set_login_feedback
+    from .branding import brand_home, set_branding
     from .defaults import set_defaults
     from .firefox_addons import addon_settings, install_addons
     from .firefox_desktop import set_browser_routes
     from .neovim import remove_omarchy_nvim, set_stock_neovim
 else:
     from agents import set_agents, set_login_feedback
+    from branding import brand_home, set_branding
     from defaults import set_defaults
     from firefox_addons import addon_settings, install_addons
     from firefox_desktop import set_browser_routes
@@ -180,7 +182,11 @@ def firefox_rules(browser):
             changed |= write(path, text[: header.end()] + line + text[header.end() :])
 
     upstream_policy = UPSTREAM / "default/firefox/policies.json"
-    defaults = json.loads(upstream_policy.read_text())["policies"] if upstream_policy.is_file() else {}
+    defaults = (
+        json.loads(upstream_policy.read_text())["policies"]
+        if upstream_policy.is_file()
+        else {}
+    )
     for folder in (upstream_policy.parent, Path("/usr/lib/firefox/distribution")):
         path = folder / "policies.json"
         data = json.loads(path.read_text()) if path.is_file() else {}
@@ -234,7 +240,10 @@ def terminal_rules(policy):
     if not desktop:
         return False
     changed = False
-    for folder in (UPSTREAM / "default/xdg-terminal-exec", Path("/usr/share/xdg-terminal-exec")):
+    for folder in (
+        UPSTREAM / "default/xdg-terminal-exec",
+        Path("/usr/share/xdg-terminal-exec"),
+    ):
         path = folder / "hyprland-xdg-terminals.list"
         if not path.is_file():
             continue
@@ -242,19 +251,25 @@ def terminal_rules(policy):
         for line in path.read_text().splitlines():
             if line.lstrip().startswith("#"):
                 comments.append(line)
-            elif line.strip() and line.strip() != desktop and line.strip() not in policy["remove"]:
+            elif (
+                line.strip()
+                and line.strip() != desktop
+                and line.strip() not in policy["remove"]
+            ):
                 terminals.append(line)
         changed |= write(path, "\n".join([*comments, desktop, *terminals]) + "\n")
 
     if "foot.desktop" in policy["remove"]:
         foot = UPSTREAM / "applications/foot.desktop"
         if foot.is_file():
-            changed |= write(UPSTREAM / "default/applications/foot.desktop", foot.read_bytes())
+            changed |= write(
+                UPSTREAM / "default/applications/foot.desktop", foot.read_bytes()
+            )
         script = Path("/usr/bin/omarchy-install-terminal")
         old = '    cp "$OMARCHY_PATH/applications/$desktop_id" ~/.local/share/applications/'
-        new = '''    source="$OMARCHY_PATH/default/applications/$desktop_id"
+        new = """    source="$OMARCHY_PATH/default/applications/$desktop_id"
     [[ -f $source ]] || source="/usr/share/applications/$desktop_id"
-    cp "$source" ~/.local/share/applications/'''
+    cp "$source" ~/.local/share/applications/"""
         changed |= write(script, script.read_text().replace(old, new))
     return changed
 
@@ -269,14 +284,18 @@ def system_rules(policy):
     ):
         changed |= mime_defaults(path, policy)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
-    changed |= set_defaults(policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL)
+    changed |= set_defaults(
+        policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL
+    )
     if policy["defaults"].get("editor", {}).get("stock_neovim"):
         changed |= set_stock_neovim(LOCAL, write)
     if policy["defaults"].get("dictation", {}).get("choose_model"):
         path = Path("/usr/bin/omarchy-install-dictation-voxtype")
-        text = path.read_text().replace("voxtype setup --download --no-post-install", "voxtype setup model")
-        prompt = '$(omarchy-i18n dictation.installVoxtype)'
-        question = '$(omarchy-i18n dictation.installVoxtype | sed -E \'s/ ?[(（]~150 ?(MB|Mo)[)）]//\')'
+        text = path.read_text().replace(
+            "voxtype setup --download --no-post-install", "voxtype setup model"
+        )
+        prompt = "$(omarchy-i18n dictation.installVoxtype)"
+        question = "$(omarchy-i18n dictation.installVoxtype | sed -E 's/ ?[(（]~150 ?(MB|Mo)[)）]//')"
         changed |= write(path, text.replace(prompt, question))
     excluded = policy.get("agents", {}).get("exclude", [])
     if excluded:
@@ -288,7 +307,9 @@ def system_rules(policy):
     text = provision.read_text()
     if policy.get("browser"):
         changed |= firefox_rules(policy["browser"])
-        changed |= set_browser_routes(UPSTREAM, policy["defaults"].get("menu", {}), write)
+        changed |= set_browser_routes(
+            UPSTREAM, policy["defaults"].get("menu", {}), write
+        )
         default = (
             "env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser "
         )
@@ -322,6 +343,8 @@ def system_rules(policy):
             )
         text = text.replace("\n" + anchor, "\n" + command + anchor, 1)
         changed |= write(refresh, text)
+    if policy.get("branding", {}).get("desktop"):
+        changed |= set_branding(UPSTREAM, LOCAL, write)
     return changed
 
 
@@ -330,24 +353,42 @@ def install_policy(profile, source):
     hosts = profile.get("bindings", {}).get("exclude_web_hosts", [])
     browser = profile.get("browser", {})
     agents = profile.get("agents", {})
+    branding = profile.get("branding", {})
     defaults = {
         k: profile[k]
-        for k in ("terminal", "ghostty", "workspace", "starship", "editor", "dock", "menu", "dictation")
+        for k in (
+            "terminal",
+            "ghostty",
+            "workspace",
+            "starship",
+            "editor",
+            "dock",
+            "menu",
+            "dictation",
+        )
         if k in profile
     }
-    if not (removed or hosts or browser or agents or defaults or RULES.exists()):
+    if not (
+        removed or hosts or browser or agents or branding or defaults or RULES.exists()
+    ):
         return False
     policy = {
         "remove": removed,
         "exclude_hosts": hosts,
         "browser": browser,
         "agents": agents,
+        "branding": branding,
         "defaults": defaults,
         "replace_pins": profile.get("dock", {}).get("replace", {}),
     }
     changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
     changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
     changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
+    changed |= write(LOCAL / "branding.py", (source / "branding.py").read_bytes())
+    if branding.get("desktop"):
+        for name in ("logo.txt", "logo.png"):
+            asset = Path("branding") / name
+            changed |= write(LOCAL / asset, (source / asset).read_bytes())
     changed |= write(LOCAL / "neovim.py", (source / "neovim.py").read_bytes())
     changed |= write(
         LOCAL / "firefox_addons.py", (source / "firefox_addons.py").read_bytes()
@@ -356,7 +397,9 @@ def install_policy(profile, source):
         LOCAL / "firefox_desktop.py", (source / "firefox_desktop.py").read_bytes()
     )
     if defaults.get("starship", {}).get("compact"):
-        changed |= write(LOCAL / "starship.toml", (source / "starship.toml").read_bytes())
+        changed |= write(
+            LOCAL / "starship.toml", (source / "starship.toml").read_bytes()
+        )
     if browser:
         changed |= write(
             LOCAL / "firefox-webapps", (source / "firefox-webapps").read_bytes(), 0o755
@@ -390,11 +433,14 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["stock-neovim"]:
             if rules["defaults"].get("editor", {}).get("stock_neovim"):
                 remove_omarchy_nvim()
+        elif sys.argv[1:] == ["brand-user"]:
+            if rules.get("branding", {}).get("desktop"):
+                brand_home(LOCAL / "branding", Path.home(), write)
         elif sys.argv[1:] == ["user"]:
             user_rules(rules, Path.home())
             if rules.get("browser"):
                 subprocess.run([LOCAL / "firefox-webapps", "prune"], check=True)
         else:
-            raise ValueError("Use system, stock-neovim, or user.")
+            raise ValueError("Use system, stock-neovim, brand-user, or user.")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(f"Cannot apply the Anserize desktop rules: {exc}")

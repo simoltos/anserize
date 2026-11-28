@@ -29,6 +29,9 @@ compact = true
 [editor]
 stock_neovim = true
 
+[branding]
+desktop = true
+
 [dock.replace]
 foot = "com.mitchellh.ghostty"
 chromium = "firefox"

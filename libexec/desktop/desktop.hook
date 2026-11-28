@@ -5,6 +5,7 @@ Type = Package
 Target = omarchy
 Target = omarchy-settings
 Target = firefox
+Target = filesystem
 
 [Action]
 Description = Apply the Anserize desktop rules
