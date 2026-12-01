@@ -397,6 +397,36 @@ def desktop(machine, target, temp, code, iso_lock):
                     guest.kill()
 
 
+def image_stamp(image):
+    info = os.fstat(image.fileno())
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Select a regular ISO file.")
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def image_checksum(image, stamp):
+    cache = iso.STATE / "try-image.json"
+    try:
+        current = os.readlink(STORE / "current")
+        if re.fullmatch(r"[0-9a-f]{64}", current) and cache.is_file():
+            with cache.open("rb") as stream:
+                record = stream.read(513)
+            # The record must match both the opened image and the current disk.
+            if len(record) <= 512 and json.loads(record) == {"stamp": stamp, "sha256": current}:
+                return current
+    except (OSError, ValueError):
+        pass
+
+    checksum = hashlib.file_digest(image, "sha256").hexdigest()
+    if image_stamp(image) != stamp:
+        raise ValueError("The ISO changed while it was in use. Run ./try.py again.")
+    try:
+        iso.save_record(cache, {"stamp": stamp, "sha256": checksum})
+    except OSError:
+        pass  # The verified digest is still usable if the cache cannot be saved.
+    return checksum
+
+
 def trial(name, temp, iso_lock):
     if name is None:
         last = STORE / "current"
@@ -417,10 +447,8 @@ def trial(name, temp, iso_lock):
     with os.fdopen(
         os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
     ) as image:
-        before = os.fstat(image.fileno())
-        if not stat.S_ISREG(before.st_mode):
-            raise ValueError("Select a regular ISO file.")
-        checksum = hashlib.file_digest(image, "sha256").hexdigest()
+        before = image_stamp(image)
+        checksum = image_checksum(image, before)
         target = STORE / checksum
         code, variables = firmware()
         machine = target
@@ -433,8 +461,7 @@ def trial(name, temp, iso_lock):
             machine = temp / "machine"
             image.seek(0)
             install(machine, temp, image, checksum, code, variables)
-        after = os.fstat(image.fileno())
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        if image_stamp(image) != before:
             raise ValueError("The ISO changed while it was in use. Run ./try.py again.")
     desktop(machine, target, temp, code, iso_lock)
 
