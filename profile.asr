@@ -60,4 +60,9 @@ menu {
 agents {
   exclude = ["grok", "grokbot"];
   login_feedback = true;
+  claude.show_in_panel = false;
+  codex {
+    default = true;
+    install = true;
+  }
 }

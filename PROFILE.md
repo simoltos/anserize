@@ -139,6 +139,29 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `dictation.default` | `"superwhisper"`, `"voxtype"` | `"superwhisper"` | No | Sets the dictation application for new users. An explicit choice requires the application to be enabled. |
 | `agents.exclude` | List with any of `"grok"`, `"grokbot"` | `[]` | No | Removes the listed providers from the agent menu and panel. |
 | `agents.login_feedback` | Boolean | `false` | No | Shows CLI installation progress and makes the sign-in link available in the agent panel. |
+| `agents.NAME.show_in_panel` | Boolean | `true` | Yes | Shows the provider in the top bar agent panel. |
+| `agents.NAME.default` | Boolean | `false` | Yes | Selects the default agent for each desktop user. |
+| `agents.NAME.install` | Boolean | `false` | Yes | Installs the agent for each desktop user if the executable is missing. |
+
+Use `claude` or `codex` for `NAME`. Select one default agent at most. You can install both agents. You can also select a default agent before installation.
+
+```text
+agents {
+  claude.show_in_panel = false;
+  codex {
+    default = true;
+    install = true;
+  }
+}
+```
+
+In this example, the panel hides Claude Code in the account choices and usage records. The user can still select Claude Code in the Omarchy settings.
+
+Anser saves the default agent in the user's Omarchy settings. If you remove the default selection, Anser restores the previous choice. If the user has since selected another agent, Anser keeps that choice.
+
+With `install = true`, Anser adds the agent files to the ISO. During user setup, Anser installs them in the user's mise directory. On an existing system, Anser uses an available executable first. If the system has no local copy, mise needs network access to install the agent.
+
+**If you remove `install = true` or set `install = false`, Anser keeps the installed agent.** The user's mise settings continue to control updates. For an application, `apps.NAME.enable` controls its presence. If you omit `enable`, Anser uses the ISO default for that application.
 
 ## Extra packages
 
