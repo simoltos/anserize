@@ -6,13 +6,15 @@ LDLIBS += $(shell pkg-config --libs json-c)
 
 objects = anser.o profile.o dictionary.o util.o
 system = helpers/system
-modules = $(addprefix $(system)/,manage.py defaults.py files.py agents.py neovim.py branding.py firefox_desktop.py)
-scripts = $(addprefix $(system)/,firefox-webapps.py apply-profile.sh install-packages.sh handle-system.py)
+modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py neovim.py branding.py firefox_desktop.py)
+scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py apply-profile.sh install-packages.sh handle-system.py)
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 archive = .local/cache/runtime.tar
+local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.xpi whatsapp-slim.xpi))
+xpi_manifest = .local/cache/firefox-addons.sha256
 
 .DELETE_ON_ERROR:
-.PHONY: all install install-runtime
+.PHONY: all install install-runtime FORCE
 all: $(archive)
 
 anser: $(objects)
@@ -28,6 +30,8 @@ install-runtime: anser
 	install -m755 $(scripts) "$(DESTDIR)/usr/lib/anser/"
 	install -m644 $(assets) "$(DESTDIR)/usr/share/anser/"
 	install -m644 logo.png logo.txt "$(DESTDIR)/usr/share/anser/branding/"
+	install -Dm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
+	if test -n "$(local_xpis)"; then install -m644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
 
 install: install-runtime
 	@set -e; for parent in "$(DESTDIR)/etc" "$(DESTDIR)/var/lib"; do \
@@ -41,7 +45,13 @@ install: install-runtime
 	install -d "$(DESTDIR)/etc/anser" "$(DESTDIR)/var/lib/anser"
 	@test -e "$(DESTDIR)/etc/anser/profile.asr" || install -m644 profile.asr "$(DESTDIR)/etc/anser/"
 
-$(archive): anser $(modules) $(scripts) $(assets) logo.png logo.txt Makefile
+$(xpi_manifest): FORCE
+	@mkdir -p "$(@D)"
+	@set -e; temp=$$(mktemp "$@.XXXXXX"); trap 'rm -f -- "$$temp"' EXIT; \
+		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
+		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
+
+$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) logo.png logo.txt Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \

@@ -39,6 +39,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from firefox_profiles import default_profile, ensure_profile
+
 RULES = Path("/var/lib/anser/desktop.json")
 
 
@@ -64,53 +66,8 @@ def url_key(url):
     )
 
 
-def profile_roots():
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return (config / "mozilla/firefox", Path.home() / ".mozilla/firefox")
-
-
-def default_profile():
-    for root in profile_roots():
-        ini = configparser.RawConfigParser()
-        if not ini.read(root / "profiles.ini"):
-            continue
-        installs = {
-            root / ini[s]["Default"]
-            for s in ini.sections()
-            if s.startswith("Install") and ini[s].get("Default")
-        }
-        if len(installs) == 1:
-            return installs.pop()
-        for path in sorted(installs):
-            info = configparser.RawConfigParser()
-            info.read(path / "compatibility.ini")
-            if (
-                info.get("Compatibility", "LastPlatformDir", fallback="")
-                == "/usr/lib/firefox"
-            ):
-                return path
-        for s in ini.sections():
-            if s.startswith("Profile") and ini[s].get("Default") == "1":
-                return root / ini[s]["Path"]
-    return None
-
-
 def seed():
-    if not any((p / "profiles.ini").exists() for p in profile_roots()):
-        # Let Firefox select the default profile for this installation.
-        with tempfile.TemporaryDirectory() as temp:
-            subprocess.run(
-                [
-                    "firefox",
-                    "--headless",
-                    "--screenshot",
-                    temp + "/blank.png",
-                    "about:blank",
-                ],
-                check=True,
-                timeout=60,
-                env={**os.environ, "XDG_RUNTIME_DIR": temp},
-            )
+    ensure_profile()
     profile = default_profile()
     if not profile or not profile.is_dir():
         return

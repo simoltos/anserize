@@ -379,6 +379,12 @@ def system_rules(policy):
         lambda m: "" if m[1] in policy["remove"] or "mailto" in roles else m[0],
         text,
     )
+    command = f"{LOCAL}/firefox_addons.py provision\n"
+    if policy.get("browser") and command not in text:
+        anchor = "omarchy-done mark finalize-user"
+        if anchor not in text:
+            raise ValueError(f"Cannot find the final user setup step in {provision}.")
+        text = text.replace(anchor, command + anchor, 1)
     changed |= write(provision, text)
     refresh = Path("/usr/bin/omarchy-refresh-applications")
     text = refresh.read_text()

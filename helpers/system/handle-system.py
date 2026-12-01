@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
+import firefox_addons
+import firefox_assets
 import manage
 
 STATE = Path("/var/lib/anser")
@@ -126,6 +129,7 @@ def main():
     action = sys.argv[1]
     if action == "user":
         plan, previous = json.load(sys.stdin)
+        firefox_addons.reconcile(plan.get("browser", {}), sys.argv[2] == "apply")
         personal(Path(pwd.getpwuid(os.geteuid()).pw_dir), plan, previous, sys.argv[2] == "apply")
         return
     request = json.load(sys.stdin)
@@ -136,6 +140,13 @@ def main():
     installed = set(subprocess.check_output(["pacman", "-Qq"], text=True).splitlines())
     packages = plan.setdefault("packages", {})
     wanted = set(packages.get("install", []))
+    browser = plan.get("browser", {})
+    assets = firefox_assets.resolve(browser, action == "apply")
+    if assets:
+        browser["addon_files"] = assets
+        wanted.update({"python-gobject", "libsoup3"})
+        if "amo:omafox" in assets and not firefox_assets.OMAFOX.is_dir() and not shutil.which("cc"):
+            wanted.add("gcc")
     removed = set(packages.get("remove", []))
     if request["foot"] and "foot" not in installed:
         wanted.add("foot")
@@ -170,6 +181,7 @@ def main():
         json.dump(plan, source)
         source.flush()
         subprocess.run([HELPERS / "apply-profile.sh", source.name], check=True)
+    firefox_assets.install_hosts(assets)
     if request["foot"] and "foot.desktop" in previous.get("applications", {}).get("remove", []):
         stock = UPSTREAM / "default/applications/foot.desktop"
         if stock.is_file():
@@ -182,5 +194,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"Error: {error}")
