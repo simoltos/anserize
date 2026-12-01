@@ -170,6 +170,9 @@ def install(machine, temp, image, checksum, code, variables):
         "virtio-vga",
         "-nic",
         "none",
+        # The offline installer has no network interface to wait for.
+        "-smbios",
+        "type=11,value=io.systemd.credential:systemd.extra-unit.systemd-networkd-wait-online.service=",
         "-no-reboot",
         "-add-fd",
         f"fd={fd},set=1",
