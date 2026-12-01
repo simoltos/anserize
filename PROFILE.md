@@ -159,7 +159,7 @@ In this example, the panel hides Claude Code in the account choices and usage re
 
 Anser saves the default agent in the user's Omarchy settings. If you remove the default selection, Anser restores the previous choice. If the user has since selected another agent, Anser keeps that choice.
 
-With `install = true`, Anser adds the agent files to the ISO. During user setup, Anser installs them in the user's mise directory. On an existing system, Anser uses an available executable first. If the system has no local copy, mise needs network access to install the agent.
+With `install = true`, Anser adds the agent files and public release information to the ISO. During user setup, Anser installs the files in the user's mise directory. The release information lets mise start the agent offline after installation. On an existing system, Anser uses an available executable first. If the system has no local copy, mise needs network access to install the agent.
 
 **If you remove `install = true` or set `install = false`, Anser keeps the installed agent.** The user's mise settings continue to control updates. For an application, `apps.NAME.enable` controls its presence. If you omit `enable`, Anser uses the ISO default for that application.
 

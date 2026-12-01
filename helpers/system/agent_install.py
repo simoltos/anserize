@@ -16,6 +16,7 @@ import tempfile
 ASSETS = Path("/usr/share/anser/agents")
 CACHE = Path("/mnt/anserize-cache/agents")
 BUILD = Path("/mnt/anserize-input")
+RELEASES = {"codex": "openai-codex", "claude": "anthropics-claude-code"}
 
 
 def digest(path):
@@ -31,6 +32,24 @@ def seed_path(directory, name, record):
     if not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum):
         raise ValueError(f"Invalid cached checksum for {name}.")
     return directory / f"{name}-{version}-{checksum}.tar.gz"
+
+
+def lookup_files(root, name, record):
+    # These are public release responses from the asset's clean mise home.
+    # A wrapper with auto_update can request the release before it runs a local binary.
+    files = record.get("lookup")
+    if not isinstance(files, dict) or not files:
+        raise ValueError(f"The cached {name} release information is missing.")
+    for relative, checksum in files.items():
+        path = Path(relative)
+        if (len(path.parts) != 2 or path.parts[0] != "github" or
+                not re.fullmatch(r"[a-z0-9-]+\.msgpack\.z", path.name) or
+                f"-{RELEASES[name]}-latest-" not in path.name):
+            raise ValueError(f"Invalid cached release information for {name}: {relative}")
+        source = root / path
+        if digest(source) != checksum:
+            raise ValueError(f"The cached release information failed its checksum: {source}")
+        yield path, source
 
 
 def program(prefix, name):
@@ -71,6 +90,21 @@ def download_seed(directory, name):
                 for entry in sorted(prefix.iterdir()):
                     package.add(entry, arcname=entry.name)
             record = {"version": version, "sha256": digest(archive)}
+            result = mise(home, "latest", name, capture_output=True, check=True, **options)
+            if result.stdout.strip() != version:
+                raise ValueError(f"The latest {name} release changed during preparation. Try again.")
+            record["lookup"] = {}
+            public = home / ".cache/mise/github"
+            for entry in sorted(public.glob(f"*-{RELEASES[name]}-latest-*.msgpack.z")):
+                relative = Path("github") / entry.name
+                target = directory / "lookup" / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                staged = Path(out) / entry.name
+                shutil.copyfile(entry, staged)
+                staged.replace(target)
+                record["lookup"][str(relative)] = digest(target)
+            if not record["lookup"]:
+                raise ValueError(f"mise did not cache the latest release information for {name}.")
             archive.replace(seed_path(directory, name, record))
             manifest = Path(out) / "seed.json"
             manifest.write_text(json.dumps(record) + "\n")
@@ -92,6 +126,11 @@ def prepare(names):
         folder.mkdir(parents=True, exist_ok=True)
         archive = folder / source.name
         with tempfile.TemporaryDirectory(dir=folder) as out:
+            for relative, entry in lookup_files(directory / "lookup", name, record):
+                target = folder / "lookup" / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(entry, target)
+                target.chmod(0o644)
             staged = Path(out) / archive.name
             shutil.copyfile(source, staged)
             staged.chmod(0o644)
@@ -128,6 +167,20 @@ def restore(home, name, record):
     version = record["version"]
     if digest(archive) != record["sha256"]:
         raise ValueError(f"The installed {name} archive failed its SHA-256 check: {archive}")
+    base = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
+    cache = Path(os.environ.get("MISE_CACHE_DIR") or base / "mise")
+    for relative, source in lookup_files(ASSETS / name / "lookup", name, record):
+        target = cache / relative
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target.parent) as temp:
+                with source.open("rb") as data:
+                    shutil.copyfileobj(data, temp)
+                temp.flush()
+                try:
+                    os.link(temp.name, target)
+                except FileExistsError:
+                    pass
     # Ask this user's mise for its installation directory, including custom data paths.
     listing = mise(home, "ls", "--json", name, offline=True, capture_output=True, check=True,
                    extra={f"MISE_{name.upper()}_VERSION": version})
@@ -151,7 +204,8 @@ def restore(home, name, record):
             except OSError as error:
                 if error.errno not in (errno.ENOTEMPTY, errno.EEXIST) or not program(target, name):
                     raise
-    mise(home, "reshim", offline=True, check=True)
+    # Register the restored version and let mise create its normal shims and version links.
+    mise(home, "install", f"{name}@{version}", offline=True, check=True)
 
 
 def ensure(home, name, apply):
