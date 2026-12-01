@@ -19,7 +19,8 @@ static const char usage[] = "Usage: anser {diff|apply|check} [FILE.asr]\n"
 static bool live_key(const char *name)
 {
     return addon_profile(name) || !strcmp(name, "apps.firefox.addons") ||
-           (!strncmp(name, "agents.", 7) && ends_with(name, ".show_in_panel")) ||
+           (!strncmp(name, "agents.", 7) &&
+            (ends_with(name, ".show_in_panel") || ends_with(name, ".install") || ends_with(name, ".default"))) ||
            !strcmp(name, "apps.foot.enable") || !strcmp(name, "packages.extra") ||
            !strcmp(name, "apps.ghostty.font_size_pt") ||
            !strcmp(name, "apps.neovim.cmdline") || !strcmp(name, "desktop.workspace");

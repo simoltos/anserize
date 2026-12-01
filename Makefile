@@ -6,7 +6,7 @@ LDLIBS += $(shell pkg-config --libs json-c)
 
 objects = anser.o profile.o dictionary.o util.o
 system = helpers/system
-modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py neovim.py branding.py firefox_desktop.py)
+modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py agent_install.py neovim.py branding.py firefox_desktop.py)
 scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py apply-profile.sh install-packages.sh handle-system.py)
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 archive = .local/cache/runtime.tar

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 
+import agent_install
 import firefox_addons
 import firefox_assets
 import manage
@@ -129,8 +130,11 @@ def main():
     action = sys.argv[1]
     if action == "user":
         plan, previous = json.load(sys.stdin)
-        firefox_addons.reconcile(plan.get("browser", {}), sys.argv[2] == "apply")
-        personal(Path(pwd.getpwuid(os.geteuid()).pw_dir), plan, previous, sys.argv[2] == "apply")
+        home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+        apply = sys.argv[2] == "apply"
+        manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write)
+        firefox_addons.reconcile(plan.get("browser", {}), apply)
+        personal(home, plan, previous, apply)
         return
     request = json.load(sys.stdin)
     plan = request["plan"]
@@ -175,6 +179,7 @@ def main():
         return
     if action != "apply" or os.geteuid() != 0:
         raise ValueError("Expected a validated system apply from anser.")
+    agent_install.prepare(plan.get("agents", {}).get("install", []))
     packages["pinned_files"] = prepare_pins(packages, installed)
     # Remember ownership before installing. An interrupted first apply can
     # then distinguish a retry from a package originally installed by the user.

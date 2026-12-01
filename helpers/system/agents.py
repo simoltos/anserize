@@ -1,8 +1,63 @@
 """Exclude providers from Omarchy's agent setup and usage panel."""
 
+import fcntl
 import json
+import os
 import re
 from pathlib import Path
+
+if __package__:
+    from . import agent_install
+else:
+    import agent_install
+
+
+def reconcile_user(policy, home, apply, write):
+    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "anser/default-agent.json"
+    if not (policy.get("install") or policy.get("default") or state.is_file()):
+        return
+    if not apply:
+        user_settings(policy, home, state, False, write)
+        return
+    if not os.geteuid():
+        raise ValueError("Apply the agent settings as the desktop user.")
+    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # User provisioning can run while an administrator applies the profile.
+    lock = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        user_settings(policy, home, state, True, write)
+    finally:
+        os.close(lock)
+
+
+def user_settings(policy, home, state, apply, write):
+    for name in policy.get("install", []):
+        agent_install.ensure(home, name, apply)
+    desired = policy.get("default")
+    if not desired and not state.is_file():
+        return
+    path = home / ".config/omarchy/defaults/agent"
+    current = path.read_text() if path.exists() else None
+    saved = json.loads(state.read_text()) if state.is_file() else None
+    if desired:
+        target = desired + "\n"
+        if current == target and (not saved or saved["managed"] == target):
+            return
+        print(f"{'Set' if apply else 'Would set'} default agent to {desired} for {home.name}", flush=True)
+        if apply:
+            original = saved["previous"] if saved else current
+            write(state, json.dumps({"previous": original, "managed": target}) + "\n", 0o600)
+            write(path, target)
+    elif saved:
+        print(f"{'Release' if apply else 'Would release'} default agent for {home.name}", flush=True)
+        if apply:
+            if current == saved["managed"]:
+                if saved["previous"] is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    write(path, saved["previous"])
+            state.unlink()
 
 
 def panel_changes(upstream, hidden):

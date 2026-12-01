@@ -118,8 +118,11 @@ json_object *defaults(void)
         json_object_object_add(all, strf("webapps.%s.enable", webapps[i].name), json_object_new_boolean(true));
     for (size_t i = 0; i < LENGTH(settings); i++)
         json_object_object_add(all, settings[i].name, parse_json(settings[i].original));
-    for (size_t i = 0; i < LENGTH(agents); i++)
+    for (size_t i = 0; i < LENGTH(agents); i++) {
+        json_object_object_add(all, strf("agents.%s.default", agents[i]), json_object_new_boolean(false));
+        json_object_object_add(all, strf("agents.%s.install", agents[i]), json_object_new_boolean(false));
         json_object_object_add(all, strf("agents.%s.show_in_panel", agents[i]), json_object_new_boolean(true));
+    }
     return all;
 }
 
@@ -212,6 +215,38 @@ static void copy_change(json_object *plan, json_object *all, json_object *base,
 static int assigned_line(json_object *overrides, const char *name)
 {
     return json_object_get_int(get(get(overrides, name), "line"));
+}
+
+static void agent_plan(json_object *plan, json_object *all, json_object *overrides, const char *source)
+{
+    const char *selected = NULL;
+    int selected_line = 0;
+    json_object *hidden = json_object_new_array();
+    json_object *required = json_object_new_array();
+    for (size_t i = 0; i < LENGTH(agents); i++) {
+        const char *agent = agents[i];
+        const char *key = strf("agents.%s.default", agent);
+        if (json_object_get_boolean(get(all, key))) {
+            int line = assigned_line(overrides, key);
+            if (selected)
+                fatal("%s:%d: %s and agents.%s.default (line %d) both select a default agent.",
+                      source, line, key, selected, selected_line);
+            selected = agent;
+            selected_line = line;
+        }
+        if (json_object_get_boolean(get(all, strf("agents.%s.install", agent))))
+            add_name(required, agent);
+        if (!json_object_get_boolean(get(all, strf("agents.%s.show_in_panel", agent))))
+            add_name(hidden, agent);
+    }
+    if (selected)
+        assign_string(plan, "agents", "default", selected);
+    if (json_object_array_length(required))
+        assign(plan, "agents", "install", required);
+    if (json_object_array_length(hidden))
+        assign(plan, "agents", "hide_in_panel", hidden);
+    json_object_put(required);
+    json_object_put(hidden);
 }
 
 static void validate_value(const char *file, int line, const char *name,
@@ -445,13 +480,7 @@ json_object *make_plan(json_object *overrides, const char *source)
     copy_change(plan, all, base, "apps.voxtype.choose_model", "dictation", "choose_model");
     copy_change(plan, all, base, "agents.exclude", "agents", "exclude");
     copy_change(plan, all, base, "agents.login_feedback", "agents", "login_feedback");
-    json_object *hidden = json_object_new_array();
-    for (size_t i = 0; i < LENGTH(agents); i++)
-        if (!json_object_get_boolean(get(all, strf("agents.%s.show_in_panel", agents[i]))))
-            add_name(hidden, agents[i]);
-    if (json_object_array_length(hidden))
-        assign(plan, "agents", "hide_in_panel", hidden);
-    json_object_put(hidden);
+    agent_plan(plan, all, overrides, source);
     if (changed(all, base, "desktop.branding"))
         assign_bool(plan, "branding", "desktop");
     const char *choice = string_at(all, "dictation.default");

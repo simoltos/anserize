@@ -10,14 +10,14 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .agents import panel_changes, set_agents, set_login_feedback
+    from .agents import panel_changes, reconcile_user, set_agents, set_login_feedback
     from .branding import brand_home, set_branding
     from .defaults import set_defaults
     from .files import file_associations, file_defaults, file_manager, file_portal
     from .firefox_desktop import set_browser_routes
     from .neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
 else:
-    from agents import panel_changes, set_agents, set_login_feedback
+    from agents import panel_changes, reconcile_user, set_agents, set_login_feedback
     from branding import brand_home, set_branding
     from defaults import set_defaults
     from files import file_associations, file_defaults, file_manager, file_portal
@@ -387,6 +387,16 @@ def system_rules(policy):
         if anchor not in text:
             raise ValueError(f"Cannot find the final user setup step in {provision}.")
         text = text.replace(anchor, command + anchor, 1)
+    command = f"/usr/bin/python3 -BE {LOCAL}/manage.py agent-user\n"
+    agents = policy.get("agents", {})
+    if agents.get("default") or agents.get("install"):
+        if command not in text:
+            anchor = "omarchy-done mark finalize-user"
+            if text.count(anchor) != 1:
+                raise ValueError(f"Cannot find the final user setup step in {provision}.")
+            text = text.replace(anchor, command + anchor, 1)
+    else:
+        text = text.replace(command, "")
     changed |= write(provision, text)
     refresh = Path("/usr/bin/omarchy-refresh-applications")
     text = refresh.read_text()
@@ -478,6 +488,8 @@ if __name__ == "__main__":
         rules = json.loads(RULES.read_text())
         if sys.argv[1:] == ["system"]:
             system_rules(rules)
+        elif sys.argv[1:] == ["agent-user"]:
+            reconcile_user(rules.get("agents", {}), Path.home(), True, write)
         elif sys.argv[1:] == ["stock-neovim"]:
             editor = rules["defaults"].get("editor", {})
             if editor.get("stock_neovim"):
