@@ -16,30 +16,65 @@ def set_entries(text, section, values, *, keep_choices=False):
         (i for i in range(start, len(lines)) if lines[i].startswith("[")), len(lines)
     )
     pending = dict(values)
-    for i in range(start, end):
-        key, sep, old = lines[i].partition("=")
-        if sep and key.strip() in pending:
+    entries = []
+    for line in lines[start:end]:
+        key, sep, old = line.partition("=")
+        if not sep or key.strip() not in values:
+            entries.append(line)
+        elif key.strip() in pending:
             new = pending.pop(key.strip())
-            if not keep_choices or old.strip() in ("", "gtk", "hyprland"):
-                lines[i] = key + "=" + new
-    lines[end:end] = [f"{key}={value}" for key, value in pending.items()]
+            if keep_choices and old.strip() not in ("", "gtk", "hyprland"):
+                entries.append(line)
+            elif new is not None:
+                entries.append(key + "=" + new)
+    lines[start:end] = entries + [
+        f"{key}={value}" for key, value in pending.items() if value is not None
+    ]
     return "\n".join(lines) + "\n"
 
 
-def file_defaults(path, settings, write):
-    defaults = {}
-    if "manager" in settings:
-        defaults["inode/directory"] = settings["manager"]
-    if "reader" in settings:
-        defaults.update(
-            dict.fromkeys(
-                ("application/pdf", "application/epub+zip"), settings["reader"]
-            )
-        )
-    if not defaults:
+ROLE_TYPES = {
+    "browser": ("text/html", "x-scheme-handler/http", "x-scheme-handler/https"),
+    "file_manager": ("inode/directory",),
+    "pdf": ("application/pdf",),
+    "epub": ("application/epub+zip",),
+    "markdown": ("text/markdown",),
+    "mailto": ("x-scheme-handler/mailto",),
+}
+
+
+def file_defaults(path, roles, write):
+    defaults = {
+        mime: roles[role]
+        for role, types in ROLE_TYPES.items()
+        if role in roles
+        for mime in types
+    }
+    if not defaults or (not path.is_file() and not any(defaults.values())):
         return False
     text = path.read_text() if path.is_file() else ""
     return write(path, set_entries(text, "Default Applications", defaults))
+
+
+def file_associations(roles, write):
+    changed = False
+    for role, types in ROLE_TYPES.items():
+        desktop = roles.get(role)
+        if not desktop:
+            continue
+        path = Path("/usr/share/applications") / desktop
+        if not path.is_file():
+            raise ValueError(f"Install the desktop entry for {desktop}.")
+        text = path.read_text()
+        mime = re.search(r"(?m)^MimeType=(.*)$", text)
+        current = mime[1].split(";") if mime else []
+        if set(types).issubset(current):
+            continue
+        value = ";".join(dict.fromkeys([*(t for t in current if t), *types])) + ";"
+        changed |= write(path, set_entries(text, "Desktop Entry", {"MimeType": value}))
+    if changed:
+        subprocess.run(["update-desktop-database", "/usr/share/applications"], check=True)
+    return changed
 
 
 def file_portal(path, upstream, write):

@@ -1,0 +1,62 @@
+apps {
+  ghostty {
+    enable = true;
+    default = ["terminal"];
+    font_size_pt = 12;
+  }
+  foot.enable = false;
+
+  firefox {
+    enable = true;
+    default = ["browser", "pdf"];
+    exclude_schemes = ["mailto"];
+  }
+  chromium.enable = false;
+  evince.enable = false;
+  papers.enable = false;
+
+  neovim {
+    default = ["editor", "markdown"];
+    omarchy = true;
+    cmdline = "bottom";
+  }
+  obsidian.enable = false;
+
+  folio {
+    enable = true;
+    default = ["file_manager"];
+  }
+  nautilus.enable = false;
+
+  moonlight.enable = false;
+  superwhisper.enable = false;
+  voxtype.choose_model = true;
+  starship.compact = true;
+}
+
+webapps {
+  basecamp.enable = false;
+  discord.enable = false;
+  google_contacts.enable = false;
+  google_maps.enable = false;
+  google_messages.enable = false;
+  google_photos.enable = false;
+  grok.enable = false;
+  hey.enable = false;
+  zoom.enable = false;
+}
+
+desktop {
+  workspace = "floating";
+  branding = "anser";
+}
+dock.pins = ["folio", "firefox", "com.mitchellh.ghostty", "omacalc", "omawrite", "X", "YouTube"];
+menu {
+  terminals = ["ghostty"];
+  browsers = ["firefox"];
+  dictation = ["voxtype"];
+}
+agents {
+  exclude = ["grok", "grokbot"];
+  login_feedback = true;
+}

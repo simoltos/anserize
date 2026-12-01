@@ -1,4 +1,6 @@
+/.local/
+/anser
+/*.o
 /iso/
 /vm/
-/libexec/tools/
 __pycache__/

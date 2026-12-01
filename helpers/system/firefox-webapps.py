@@ -39,7 +39,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-RULES = Path(__file__).with_name("desktop.json")
+RULES = Path("/var/lib/anser/desktop.json")
 
 
 def http_url(url):

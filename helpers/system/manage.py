@@ -13,23 +13,23 @@ if __package__:
     from .agents import set_agents, set_login_feedback
     from .branding import brand_home, set_branding
     from .defaults import set_defaults
-    from .files import file_defaults, file_manager, file_portal
-    from .firefox_addons import addon_settings, install_addons
+    from .files import file_associations, file_defaults, file_manager, file_portal
     from .firefox_desktop import set_browser_routes
-    from .neovim import remove_omarchy_nvim, set_stock_neovim
+    from .neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
 else:
     from agents import set_agents, set_login_feedback
     from branding import brand_home, set_branding
     from defaults import set_defaults
-    from files import file_defaults, file_manager, file_portal
-    from firefox_addons import addon_settings, install_addons
+    from files import file_associations, file_defaults, file_manager, file_portal
     from firefox_desktop import set_browser_routes
-    from neovim import remove_omarchy_nvim, set_stock_neovim
+    from neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
 
-LOCAL = Path("/usr/local/lib/anserize")
+LOCAL = Path("/usr/lib/anser")
+DATA = Path("/var/lib/anser")
+ASSETS = Path("/usr/share/anser")
 UPSTREAM = Path("/usr/share/omarchy")
 HOOK = Path("/etc/pacman.d/hooks/85-anserize-desktop.hook")
-RULES = LOCAL / "desktop.json"
+RULES = DATA / "desktop.json"
 
 
 def write(path, data, mode=None):
@@ -71,14 +71,6 @@ def mime_defaults(path, policy):
     for line in path.read_text().splitlines(keepends=True):
         key, separator, value = line.rstrip("\n").partition("=")
         ids = value.split(";")
-        if policy.get("browser") and key in (
-            "text/html",
-            "x-scheme-handler/http",
-            "x-scheme-handler/https",
-        ):
-            if "chromium.desktop" in ids and not Path("/usr/bin/chromium").exists():
-                ids = ["firefox.desktop" if i == "chromium.desktop" else i for i in ids]
-                line = key + "=" + ";".join(ids) + "\n"
         if (
             separator
             and not key.startswith("#")
@@ -92,19 +84,16 @@ def mime_defaults(path, policy):
     return write(path, "".join(lines))
 
 
-def dock_defaults(path, policy):
-    if not path.is_file():
+def dock_defaults(path, policy, fallback=None):
+    source = path if path.is_file() else fallback
+    if source is None or not source.is_file():
         return False
-    data = json.loads(path.read_text())
+    data = json.loads(source.read_text())
     pins = data.get("dock", {}).get("pinned")
     if not isinstance(pins, list):
         return False
     excluded = {name.removesuffix(".desktop") for name in policy["remove"]}
-    desired = []
-    for pin in pins:
-        pin = policy["replace_pins"].get(pin, pin)
-        if pin not in excluded and pin not in desired:
-            desired.append(pin)
+    desired = [pin for pin in policy.get("pins", pins) if pin not in excluded]
     if desired == pins:
         return False
     data["dock"]["pinned"] = desired
@@ -114,13 +103,23 @@ def dock_defaults(path, policy):
 def user_rules(policy, home):
     apps = home / ".local/share/applications"
     changed = remove_entries(apps, policy["remove"])
-    for path in [apps / "mimeapps.list", *(home / ".config").glob("*mimeapps.list")]:
+    config = home / ".config"
+    paths = {apps / "mimeapps.list", config / "mimeapps.list", *config.glob("*mimeapps.list")}
+    roles = policy.get("roles", {})
+    if home != Path("/etc/skel") and "mailto" in roles and roles["mailto"] is None:
+        # Leave an existing user's choice of mail application available.
+        roles = {role: value for role, value in roles.items() if role != "mailto"}
+    for path in sorted(paths):
         changed |= mime_defaults(path, policy)
-    changed |= dock_defaults(home / ".config/omarchy/shell.json", policy)
+        if path == config / "mimeapps.list" or path.is_file():
+            changed |= file_defaults(path, roles, write)
+    changed |= dock_defaults(
+        config / "omarchy/shell.json", policy, UPSTREAM / "config/omarchy/shell.json"
+    )
     files = policy.get("files", {})
     if files.get("manager"):
         changed |= file_portal(
-            home / ".config/xdg-desktop-portal/hyprland-portals.conf", UPSTREAM, write
+            config / "xdg-desktop-portal/hyprland-portals.conf", UPSTREAM, write
         )
     return changed
 
@@ -155,7 +154,7 @@ end }, { __index = upstream })
 
 
 def firefox_rules(browser, files):
-    helper = str(LOCAL / "firefox-webapps")
+    helper = str(LOCAL / "firefox-webapps.py")
     changed = False
     # GIO also selects registered handlers as fallbacks when no default is set.
     entry = Path("/usr/share/applications/firefox.desktop")
@@ -212,11 +211,6 @@ def firefox_rules(browser, files):
                 "Value": 1,
                 "Status": "default",
             }
-        installed_addons = addon_settings(browser.get("addons", []), LOCAL / "firefox")
-        if installed_addons:
-            data["policies"].setdefault("ExtensionSettings", {}).update(
-                installed_addons
-            )
         if json.dumps(data) != before:
             changed |= write(path, json.dumps(data, indent=2) + "\n")
 
@@ -248,10 +242,14 @@ def firefox_rules(browser, files):
 
 
 def terminal_rules(policy):
-    desktop = policy["defaults"].get("terminal", {}).get("default")
-    if not desktop:
+    roles = policy.get("roles", {})
+    if "terminal" not in roles:
         return False
+    desktop = roles["terminal"]
     changed = False
+    excluded = set(policy["remove"])
+    if desktop is None:
+        excluded.add("foot.desktop")
     for folder in (
         UPSTREAM / "default/xdg-terminal-exec",
         Path("/usr/share/xdg-terminal-exec"),
@@ -266,10 +264,16 @@ def terminal_rules(policy):
             elif (
                 line.strip()
                 and line.strip() != desktop
-                and line.strip() not in policy["remove"]
+                and line.strip() not in excluded
             ):
                 terminals.append(line)
-        changed |= write(path, "\n".join([*comments, desktop, *terminals]) + "\n")
+        first = [desktop] if desktop else []
+        changed |= write(path, "\n".join([*comments, *first, *terminals]) + "\n")
+    if desktop is None:
+        path = Path("/etc/skel/.config/xdg-terminals.list")
+        if path.is_file():
+            lines = path.read_text().splitlines(keepends=True)
+            changed |= write(path, "".join(line for line in lines if line.strip() not in excluded))
 
     if "foot.desktop" in policy["remove"]:
         foot = UPSTREAM / "applications/foot.desktop"
@@ -286,7 +290,25 @@ def terminal_rules(policy):
     return changed
 
 
+def update_helper_paths():
+    # These commands can contain calls installed by the previous runtime.
+    changed = False
+    for name in (
+        "omarchy-apply-system", "omarchy-launch-shell", "omarchy-provision-user",
+        "omarchy-refresh-applications", "omarchy-launch-webapp",
+        "omarchy-launch-or-focus-webapp", "omarchy-webapp-window-class",
+    ):
+        path = Path("/usr/bin") / name
+        if path.is_file():
+            text = path.read_text()
+            for helper in ("manage.py", "firefox-webapps.py"):
+                text = text.replace(f"/usr/lib/anserize/{helper} ", f"{LOCAL}/{helper} ")
+            changed |= write(path, text)
+    return changed
+
+
 def system_rules(policy):
+    roles = policy.get("roles", {})
     changed = terminal_rules(policy)
     changed |= remove_entries(UPSTREAM / "applications", policy["remove"])
     changed |= user_rules(policy, Path("/etc/skel"))
@@ -295,15 +317,27 @@ def system_rules(policy):
         Path("/usr/share/applications/mimeapps.list"),
     ):
         changed |= mime_defaults(path, policy)
-        changed |= file_defaults(path, policy.get("files", {}), write)
+        changed |= file_defaults(path, roles, write)
     if policy.get("files"):
         changed |= file_manager(policy["files"], UPSTREAM, write)
+    changed |= file_associations(roles, write)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
     changed |= set_defaults(
-        policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, LOCAL
+        policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, ASSETS
     )
-    if policy["defaults"].get("editor", {}).get("stock_neovim"):
+    editor = policy["defaults"].get("editor", {})
+    if editor.get("stock_neovim"):
         changed |= set_stock_neovim(LOCAL, write)
+    changed |= set_cmdline(editor, write)
+    if "editor" in roles and roles["editor"] is None:
+        path = Path("/usr/bin/omarchy-launch-editor")
+        text = path.read_text()
+        changed |= write(
+            path,
+            text.replace('  editor="nvim"\n', '  exit 1\n').replace(
+                '|| editor="nvim"', '|| exit 1'
+            ),
+        )
     if policy["defaults"].get("dictation", {}).get("choose_model"):
         path = Path("/usr/bin/omarchy-install-dictation-voxtype")
         text = path.read_text().replace(
@@ -325,17 +359,16 @@ def system_rules(policy):
         changed |= set_browser_routes(
             UPSTREAM, policy["defaults"].get("menu", {}), write
         )
-        default = (
-            "env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser "
-        )
-        setup = (
-            'case "$(omarchy-cmd-default-browser || true)" in\n'
-            f'  ""|firefox.desktop) {default}firefox.desktop ;;\n'
-            "esac\n"
-            f"{LOCAL}/firefox-webapps seed\n"
-        )
+    if "browser" in roles:
+        default = "env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser "
+        browser = roles["browser"]
+        setup = "# Anserize selects the browser in the file associations.\n"
+        if browser:
+            setup += default + browser + "\n"
+        if browser == "firefox.desktop":
+            setup += f"{LOCAL}/firefox-webapps.py seed\n"
         if setup not in text:
-            pattern = r"(?m)^" + re.escape(default) + r"(?:chromium|firefox)\.desktop\n"
+            pattern = r"(?m)^" + re.escape(default) + r"chromium\.desktop\n"
             text, count = re.subn(pattern, lambda _: setup, text)
             if count != 1:
                 raise ValueError(
@@ -343,7 +376,7 @@ def system_rules(policy):
                 )
     text = re.sub(
         r"(?m)^xdg-mime default ([^ \n]+) [^\n]+\n",
-        lambda m: "" if m[1] in policy["remove"] else m[0],
+        lambda m: "" if m[1] in policy["remove"] or "mailto" in roles else m[0],
         text,
     )
     changed |= write(provision, text)
@@ -359,7 +392,7 @@ def system_rules(policy):
         text = text.replace("\n" + anchor, "\n" + command + anchor, 1)
         changed |= write(refresh, text)
     if policy.get("branding", {}).get("desktop"):
-        changed |= set_branding(UPSTREAM, LOCAL, write)
+        changed |= set_branding(UPSTREAM, DATA, write)
     return changed
 
 
@@ -369,21 +402,22 @@ def install_policy(profile, source):
     browser = profile.get("browser", {})
     agents = profile.get("agents", {})
     files = profile.get("files", {})
+    roles = profile.get("roles", {})
     branding = profile.get("branding", {})
     defaults = {
         k: profile[k]
         for k in (
-            "terminal",
             "ghostty",
             "workspace",
             "starship",
             "editor",
-            "dock",
             "menu",
             "dictation",
         )
         if k in profile
     }
+    if roles.get("terminal"):
+        defaults["terminal"] = {"default": roles["terminal"]}
     if not (
         removed
         or hosts
@@ -391,6 +425,8 @@ def install_policy(profile, source):
         or agents
         or branding
         or files
+        or roles
+        or "dock" in profile
         or defaults
         or RULES.exists()
     ):
@@ -403,69 +439,49 @@ def install_policy(profile, source):
         "files": files,
         "branding": branding,
         "defaults": defaults,
-        "replace_pins": profile.get("dock", {}).get("replace", {}),
+        "roles": roles,
     }
-    changed = write(LOCAL / "manage.py", (source / "manage.py").read_bytes())
-    changed |= write(LOCAL / "defaults.py", (source / "defaults.py").read_bytes())
-    changed |= write(LOCAL / "files.py", (source / "files.py").read_bytes())
-    changed |= write(LOCAL / "agents.py", (source / "agents.py").read_bytes())
-    changed |= write(LOCAL / "branding.py", (source / "branding.py").read_bytes())
+    if "dock" in profile:
+        policy["pins"] = profile["dock"]["pins"]
+    changed = False
     if branding.get("desktop"):
         for name in ("logo.txt", "logo.png"):
-            asset = Path("branding") / name
-            changed |= write(LOCAL / asset, (source / asset).read_bytes())
-    changed |= write(LOCAL / "neovim.py", (source / "neovim.py").read_bytes())
-    changed |= write(
-        LOCAL / "firefox_addons.py", (source / "firefox_addons.py").read_bytes()
-    )
-    changed |= write(
-        LOCAL / "firefox_desktop.py", (source / "firefox_desktop.py").read_bytes()
-    )
-    if defaults.get("starship", {}).get("compact"):
-        changed |= write(
-            LOCAL / "starship.toml", (source / "starship.toml").read_bytes()
-        )
-    if browser:
-        changed |= write(
-            LOCAL / "firefox-webapps", (source / "firefox-webapps").read_bytes(), 0o755
-        )
-        changed |= install_addons(
-            browser.get("addons", []),
-            UPSTREAM,
-            source.parent / "firefox-addons",
-            LOCAL,
-            write,
-        )
+            changed |= write(DATA / "branding" / name, (ASSETS / "branding" / name).read_bytes())
     changed |= write(RULES, json.dumps(policy, indent=2, sort_keys=True) + "\n")
-    changed |= write(HOOK, (source / "desktop.hook").read_bytes())
+    changed |= write(HOOK, (ASSETS / "desktop.hook").read_bytes())
     old_hook = HOOK.with_name("zz-anserize-desktop.hook")
-    if (
-        old_hook.is_file()
-        and f"Exec = /usr/bin/python3 -B {LOCAL}/manage.py system"
-        in old_hook.read_text()
-    ):
+    former_commands = {
+        f"Exec = /usr/bin/python3 -B {LOCAL}/manage.py system",
+        "Exec = /usr/bin/python3 -B /usr/lib/anserize/manage.py system",
+    }
+    if old_hook.is_file() and former_commands.intersection(old_hook.read_text().splitlines()):
         old_hook.unlink()
         changed = True
+    changed |= update_helper_paths()
     changed |= system_rules(policy)
     return changed
 
 
 if __name__ == "__main__":
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "install":
+            install_policy(json.loads(Path(sys.argv[2]).read_text()), Path(__file__).parent)
+            sys.exit(0)
         rules = json.loads(RULES.read_text())
         if sys.argv[1:] == ["system"]:
             system_rules(rules)
         elif sys.argv[1:] == ["stock-neovim"]:
-            if rules["defaults"].get("editor", {}).get("stock_neovim"):
-                remove_omarchy_nvim()
+            editor = rules["defaults"].get("editor", {})
+            if editor.get("stock_neovim"):
+                remove_omarchy_nvim(editor.get("remove_neovim", False))
         elif sys.argv[1:] == ["brand-user"]:
             if rules.get("branding", {}).get("desktop"):
-                brand_home(LOCAL / "branding", Path.home(), write)
+                brand_home(DATA / "branding", Path.home(), write)
         elif sys.argv[1:] == ["user"]:
             user_rules(rules, Path.home())
             if rules.get("browser"):
-                subprocess.run([LOCAL / "firefox-webapps", "prune"], check=True)
+                subprocess.run([LOCAL / "firefox-webapps.py", "prune"], check=True)
         else:
             raise ValueError("Use system, stock-neovim, brand-user, or user.")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"Cannot apply the Anserize desktop rules: {exc}")
+        sys.exit(f"Cannot apply the Anser desktop rules: {exc}")

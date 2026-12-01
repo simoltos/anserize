@@ -16,42 +16,31 @@ import tempfile
 import time
 from pathlib import Path
 
-from libexec.media import layout, qemu_path, run
+import iso
 
-PROJECT = Path(__file__).resolve().parent
+PROJECT = iso.PROJECT
+HELPERS = PROJECT / "helpers"
 STORE = PROJECT / "vm"
 USER = "tester"
-HELP = """Usage: ./try [FILE.iso]
+HELP = """Usage: ./try.py [FILE.iso]
 
-Choose an ISO from iso/. Install it if necessary, then open its desktop.
-If iso/ is empty, open the last installed disk."""
+Install the ISO from iso/ if necessary, then open its desktop.
+If iso/ is empty, open the current test disk."""
 
 
-def select_iso(args):
-    if len(args) > 1:
-        raise ValueError(HELP)
-    output = run(PROJECT / "anserize", "list", stdout=subprocess.PIPE, text=True).stdout
-    names = output.removesuffix("\n").split("\n") if output else []
-    if args:
-        if args[0] not in names:
-            raise ValueError(f"ISO file not found in iso/: {args[0]}")
-        return args[0]
-    if not names:
-        return None
-    if len(names) == 1:
-        return names[0]
-    for number, name in enumerate(names, 1):
-        print(f"{number}. {name}")
-    if not sys.stdin.isatty():
-        raise ValueError("Select a file with ./try FILE.iso.")
-    choice = input("Select an ISO by number: ").strip()
-    if (
-        not choice.isascii()
-        or not choice.isdecimal()
-        or not 1 <= int(choice) <= len(names)
-    ):
-        raise ValueError("Invalid ISO number.")
-    return names[int(choice) - 1]
+def run(*args, **options):
+    options.setdefault("stderr", subprocess.PIPE)
+    try:
+        return subprocess.run(args, check=True, **options)
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr or ""
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        raise RuntimeError(f"{Path(args[0]).name} failed. {detail.strip()[-1200:]}") from exc
+
+
+def qemu_path(path):
+    return str(path).replace(",", ",,")
 
 
 def firmware():
@@ -81,6 +70,8 @@ def qemu(code):
         "4096",
         "-serial",
         "none",
+        "-run-with",
+        "exit-with-parent=on",
         "-monitor",
         "none",
         "-drive",
@@ -99,8 +90,10 @@ def qemu(code):
 
 
 def installed(target):
+    if target.is_symlink():
+        raise ValueError(f"Use a real directory for the test disk: {target.name}")
     disk = target / "disk.qcow2"
-    if not disk.is_file():
+    if not disk.is_file() or disk.is_symlink():
         return False
     info = json.loads(
         run("qemu-img", "info", "--output=json", disk, stdout=subprocess.PIPE).stdout
@@ -111,7 +104,19 @@ def installed(target):
 
 def install(machine, temp, image, checksum, code, variables):
     fd = image.fileno()
-    _, kernel = layout(f"/proc/{os.getpid()}/fd/{fd}")
+    listing = run(
+        "7z", "l", "-ba", "-slt", f"/proc/{os.getpid()}/fd/{fd}",
+        stdout=subprocess.PIPE, text=True,
+    ).stdout
+    paths = set(re.findall(r"^Path = (.+)$", listing, re.M))
+    boot = "arch/boot/x86_64"
+    kernel = next(
+        (k for k in ("linux-omarchy", "linux")
+         if {f"{boot}/vmlinuz-{k}", f"{boot}/initramfs-{k}.img"} <= paths),
+        None,
+    )
+    if kernel is None:
+        raise ValueError("The ISO has no supported Omarchy kernel.")
     machine.mkdir()
     # The partition sizes in try-install.json use a 48 GiB disk.
     run("qemu-img", "create", "-q", "-f", "qcow2", machine / "disk.qcow2", "48G")
@@ -119,7 +124,7 @@ def install(machine, temp, image, checksum, code, variables):
 
     seed = temp / "cidata"
     seed.mkdir()
-    config = json.loads((PROJECT / "libexec/try-install.json").read_text())
+    config = json.loads((HELPERS / "try-install.json").read_text())
     config["kernels"] = [kernel]
     config["omarchy_install"]["storage"] = {"kernel": kernel}
     (seed / "user_configuration.json").write_text(json.dumps(config))
@@ -264,10 +269,27 @@ def remember(disk_dir, temp):
     link = temp / "current"
     link.symlink_to(disk_dir.name)
     link.replace(STORE / "current")
+    sync_store()
+    for path in STORE.iterdir():
+        if (
+            path != disk_dir and not path.is_symlink()
+            and re.fullmatch(r"[0-9a-f]{64}", path.name)
+            and (path / "disk.qcow2").is_file()
+        ):
+            shutil.rmtree(path)
+    sync_store()
+
+
+def sync_store():
+    fd = os.open(STORE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def mount_samples(machine, ssh):
-    script = (PROJECT / "libexec/mount-samples").read_text()
+    script = (HELPERS / "mount-samples.sh").read_text()
     password = (machine / "password").read_text()
     run(
         *ssh,
@@ -280,10 +302,10 @@ def mount_samples(machine, ssh):
     samples = run(
         "tar",
         "-C",
-        PROJECT / "libexec/samples",
+        PROJECT / "samples",
         "-cf",
         "-",
-        ".",
+        "--", "Colors.jpg", "Motion.mp4", "Reading.pdf", "Reading.epub", "Observations.md", "Field notes.md",
         stdout=subprocess.PIPE,
     ).stdout
     run(
@@ -296,7 +318,7 @@ def mount_samples(machine, ssh):
     (machine / "samples-ready").touch()
 
 
-def desktop(machine, target, temp, code):
+def desktop(machine, target, temp, code, iso_lock):
     fresh = machine != target
     share = STORE / "samples"
     share.mkdir(mode=0o700, exist_ok=True)
@@ -345,6 +367,7 @@ def desktop(machine, target, temp, code):
     net = "user,model=virtio-net-pci"
     if not fresh and (machine / "samples-ready").is_file():
         remember(target, temp)
+        fcntl.flock(iso_lock, fcntl.LOCK_UN)
         run(*args, "-nic", net, cwd=machine, stderr=None)
         return
 
@@ -357,11 +380,9 @@ def desktop(machine, target, temp, code):
             ssh = check_boot(guest, machine)
             mount_samples(machine, ssh)
             if fresh:
-                if target.exists():
-                    # Keep files from a missing or replaced disk.
-                    target.rename(tempfile.mkdtemp(prefix=".incomplete-", dir=STORE))
                 machine.rename(target)
             remember(target, temp)
+            fcntl.flock(iso_lock, fcntl.LOCK_UN)
             print("Installation verified. The disk is ready to use again.", flush=True)
             for _ in guest.stdout:
                 pass
@@ -376,20 +397,20 @@ def desktop(machine, target, temp, code):
                     guest.kill()
 
 
-def trial(name, temp):
+def trial(name, temp, iso_lock):
     if name is None:
         last = STORE / "current"
         if not last.is_symlink() or not re.fullmatch(
             r"[0-9a-f]{64}", os.readlink(last)
         ):
-            raise ValueError("Put an Omarchy ISO in iso/ and run ./try.")
+            raise ValueError("Put an Omarchy ISO in iso/ and run ./try.py.")
         target = STORE / os.readlink(last)
         if not installed(target):
             raise ValueError(
-                "Put the ISO for the last installed disk in iso/ and run ./try."
+                "Put the ISO for the last installed disk in iso/ and run ./try.py."
             )
         print("Open the last installed disk.", flush=True)
-        desktop(target, target, temp, firmware()[0])
+        desktop(target, target, temp, firmware()[0], iso_lock)
         return
 
     path = PROJECT / "iso" / name
@@ -406,14 +427,16 @@ def trial(name, temp):
         if installed(target):
             print(f"Open the installed disk for {name}.", flush=True)
         else:
+            if target.exists() or target.is_symlink():
+                raise ValueError(f"The disk for {name} already exists and has an invalid ISO record.")
             print(f"Install {name} on a new virtual disk.", flush=True)
             machine = temp / "machine"
             image.seek(0)
             install(machine, temp, image, checksum, code, variables)
         after = os.fstat(image.fileno())
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-            raise ValueError("The ISO changed while it was in use. Run ./try again.")
-    desktop(machine, target, temp, code)
+            raise ValueError("The ISO changed while it was in use. Run ./try.py again.")
+    desktop(machine, target, temp, code, iso_lock)
 
 
 def main(args):
@@ -421,8 +444,9 @@ def main(args):
         print(HELP)
         return
     os.umask(0o077)
-    os.environ["PATH"] += os.pathsep + str(PROJECT / "libexec/tools/bin")
-    name = select_iso(args)
+    os.environ["PATH"] += os.pathsep + str(PROJECT / ".local/tools/bin")
+    if len(args) > 1:
+        raise ValueError(HELP)
     STORE.mkdir(exist_ok=True)
     lock = os.open(STORE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -430,8 +454,13 @@ def main(args):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError("The test VM is already running.") from None
-        with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
-            trial(name, Path(folder))
+        for old in STORE.iterdir():
+            if old.name.startswith(".try-") and old.is_dir() and not old.is_symlink():
+                shutil.rmtree(old)
+        with iso.locked() as iso_lock:
+            name = iso.select(args[0] if args else None)
+            with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
+                trial(name, Path(folder), iso_lock)
     finally:
         os.close(lock)
 

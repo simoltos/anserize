@@ -1,3 +1,4 @@
+#!/bin/sh
 # Install the sample share only in the test VM.
 target=/home/tester/Samples
 entry="anserize-samples $target 9p trans=virtio,version=9p2000.L,nofail,nodev,nosuid 0 0"

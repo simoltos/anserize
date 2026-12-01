@@ -57,27 +57,6 @@ def set_defaults(profile, skel, upstream, local):
                 + "\n",
             )
 
-    replacements = profile.get("dock", {}).get("replace", {})
-    if replacements:
-        target = skel / "omarchy/shell.json"
-        source = target if target.is_file() else upstream / "config/omarchy/shell.json"
-        shell = json.loads(source.read_text())
-        dock = shell.setdefault("dock", {})
-        pins = dock.get("pinned")
-        if pins is None:
-            pins = json.loads((upstream / "config/omarchy/shell.json").read_text())[
-                "dock"
-            ]["pinned"]
-        desired = []
-        managed = set(replacements.values())
-        for item in [*pins, *replacements.values()]:
-            item = replacements.get(item, item)
-            if item not in managed or item not in desired:
-                desired.append(item)
-        if desired != pins:
-            dock["pinned"] = desired
-            write(target, json_text(shell))
-
     menu = profile.get("menu", {})
     if menu:
         target = skel / "omarchy/extensions/omarchy-menu.jsonc"
@@ -97,7 +76,7 @@ def set_defaults(profile, skel, upstream, local):
             choices = {
                 key.removeprefix(section) for key in stock if key.startswith(section)
             }
-            if not choices or not set(visible).issubset(choices):
+            if not choices:
                 raise ValueError(
                     f"The ISO does not have the selected menu: {section}"
                 )
@@ -116,7 +95,9 @@ def set_defaults(profile, skel, upstream, local):
 
     clear = profile.get("dictation", {}).get("clear_if")
     target = skel / "omarchy/defaults/dictation"
-    if clear is not None and target.is_file() and target.read_text().strip() == clear:
+    if selected := profile.get("dictation", {}).get("default"):
+        write(target, selected + "\n")
+    elif clear is not None and target.is_file() and target.read_text().strip() == clear:
         target.unlink()
         changed = True
 

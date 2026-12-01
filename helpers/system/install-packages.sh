@@ -7,7 +7,8 @@ pacman-key --gpgdir "$keys" --init
 pacman-key --gpgdir "$keys" --populate archlinux omarchy
 
 # Keep the sync databases and network settings from the ISO.
-backup=
+plan=$1
+shift
 sync_created=
 if [[ ! -d /var/lib/pacman/sync ]]; then
   mkdir /var/lib/pacman/sync
@@ -15,24 +16,17 @@ if [[ ! -d /var/lib/pacman/sync ]]; then
 fi
 mount -t tmpfs tmpfs /var/lib/pacman/sync
 cleanup() {
-  if [[ -n $backup ]]; then
-    rm -f /etc/resolv.conf
-    if [[ -e $backup/original || -L $backup/original ]]; then
-      mv -- "$backup/original" /etc/resolv.conf
-    fi
-    rmdir "$backup"
-  fi
   umount /var/lib/pacman/sync
   if [[ -n $sync_created ]]; then rmdir /var/lib/pacman/sync; fi
 }
 trap cleanup EXIT
 shopt -s nullglob
-pinned=(/mnt/anserize-input/pinned/*.pkg.tar.zst)
+mapfile -t pinned < <(jq -r '.packages.pinned_files[]?' "$plan")
 pin_config="$scratch/pinned.conf"
 : > "$pin_config"
 if ((${#pinned[@]})); then
   mkdir -p "$scratch/pinned"
-  ln -s /mnt/anserize-input/pinned/* "$scratch/pinned/"
+  for pin in "${pinned[@]}"; do ln -s "$pin" "$pin.sig" "$scratch/pinned/"; done
   repo-add -q --include-sigs "$scratch/pinned/anserize-pinned.db.tar.gz" "${pinned[@]}"
   cp "$scratch/pinned/anserize-pinned.db.tar.gz" /var/lib/pacman/sync/anserize-pinned.db
   cat > "$pin_config" <<CONF
@@ -76,20 +70,6 @@ if [[ -z $channel ]]; then
   if [[ $server =~ https://pkgs\.omarchy\.org/(stable|rc|edge)/ ]]; then channel=${BASH_REMATCH[1]}; fi
 fi
 case $channel in stable|rc|edge) ;; *) echo 'Unknown Omarchy package channel.' >&2; exit 1 ;; esac
-# QEMU supplies the gateway and the DNS server for this private network.
-for port in /sys/class/net/*; do
-  [[ -e $port/device ]] || continue
-  device=${port##*/}
-  ip link set "$device" up
-  ip -4 addr replace 10.0.2.15/24 dev "$device"
-  ip -4 route replace default via 10.0.2.2 dev "$device" metric 1
-  break
-done
-backup=$(mktemp -d /etc/.anserize-XXXXXXXX)
-if [[ -e /etc/resolv.conf || -L /etc/resolv.conf ]]; then
-  mv -- /etc/resolv.conf "$backup/original"
-fi
-printf '%s\n' 'nameserver 10.0.2.3' > /etc/resolv.conf
 templates=/usr/share/omarchy/default/pacman
 sed -E -e "s|/etc/pacman.d/mirrorlist|$scratch/mirrorlist|g" \
   -e '/^\[options\]/a SigLevel = PackageRequired PackageTrustedOnly' \

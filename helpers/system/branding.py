@@ -257,7 +257,7 @@ def set_branding(upstream, local, write):
 
     shell = Path("/usr/bin/omarchy-launch-shell")
     text = shell.read_text()
-    command = f"/usr/bin/python3 -B {local}/manage.py brand-user\n"
+    command = "/usr/bin/python3 -B /usr/lib/anser/manage.py brand-user\n"
     if command not in text:
         anchor = "\n# Quickshell only logs"
         if anchor not in text:

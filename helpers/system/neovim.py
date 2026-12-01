@@ -13,8 +13,14 @@ def nvim_package_files():
     return subprocess.check_output(["pacman", "-Qlq", "omarchy-nvim"], text=True).splitlines()
 
 
-def remove_omarchy_nvim():
+def remove_omarchy_nvim(remove_editor):
     installed = subprocess.check_output(["pacman", "-Qqe"], text=True).splitlines()
+    if remove_editor:
+        present = subprocess.check_output(["pacman", "-Qq"], text=True).splitlines()
+        drop = [p for p in ("omarchy-nvim", "neovim") if p in present]
+        if drop:
+            subprocess.run(["pacman", "-R", "--noconfirm", "--", *drop], check=True)
+        return
     if "neovim" not in installed:
         raise ValueError("Install neovim explicitly before removing omarchy-nvim.")
     if nvim_package_files():
@@ -57,3 +63,13 @@ def set_stock_neovim(local, write):
     if upgrade.is_file():
         changed |= write(upgrade, re.sub(r"(?m)^([ \t]+)omarchy-nvim$", r"\1neovim", upgrade.read_text()))
     return changed
+
+
+def set_cmdline(editor, write):
+    if editor.get("cmdline") != "bottom":
+        return False
+    path = Path("/etc/skel/.config/nvim/lua/plugins/anserize-cmdline.lua")
+    return write(
+        path,
+        'return { { "folke/noice.nvim", opts = { cmdline = { view = "cmdline" } } } }\n',
+    )

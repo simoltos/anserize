@@ -8,8 +8,9 @@ Target = firefox
 Target = filesystem
 Target = folio
 Target = readest
+Target = omarchy-nvim
 
 [Action]
-Description = Apply the Anserize desktop rules
+Description = Apply the Anser desktop rules
 When = PostTransaction
-Exec = /usr/bin/python3 -B /usr/local/lib/anserize/manage.py system
+Exec = /usr/bin/python3 -BE /usr/lib/anser/manage.py system
