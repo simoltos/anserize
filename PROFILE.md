@@ -89,8 +89,31 @@ apps.firefox.default = ["browser", "pdf"];
 | `apps.neovim.omarchy` | Boolean | `true` | No | Uses the `omarchy-nvim` package and its LazyVim configuration when Neovim is enabled. Use `false` for stock Neovim. |
 | `apps.neovim.cmdline` | `"popup"`, `"bottom"` | `"popup"` | Yes | Selects where Neovim displays commands. Enable Neovim to change the value. An explicit `"popup"` requires the Omarchy configuration. Stock Neovim uses the bottom line. |
 | `apps.firefox.exclude_schemes` | `[]`, `["mailto"]` | `[]` | No | Removes Firefox as a handler for the listed URL schemes. Enable Firefox to change the value. |
+| `apps.firefox.addons` | List of add-on sources | `[]` | Yes | Selects extensions for the default Firefox profile. Enable Firefox first. |
+| `apps.firefox.profiles.NAME.addons` | List of add-on sources | `[]` | Yes | Selects extensions for the Firefox profile named `NAME`. Enable Firefox first. |
 | `apps.starship.compact` | Boolean | `false` | No | Uses the compact Starship prompt. |
 | `apps.voxtype.choose_model` | Boolean | `false` | No | Shows the model choices when you set up Voxtype. |
+
+### Firefox extensions
+
+The main list applies to the default profile of each desktop user. A named profile receives its own list. Use the profile name shown in `about:profiles`. Put names with spaces or periods in double quotes.
+
+```text
+apps.firefox {
+  enable = true;
+  addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
+  profiles.lavoro.addons = ["local:copy-url"];
+}
+```
+
+In this example, the default profile gets four extensions. The other profile, `lavoro`, gets Copy URL. If both lists select the same profile, Anser combines the lists.
+
+- `local:` selects one of the three signed XPI files in the example. Put the files in `.local/firefox-addons/` before you prepare the ISO or run `sudo make install`. Use the names `copy-url.xpi`, `yt-dlp.xpi`, and `whatsapp-slim.xpi`. Anser includes every available file in `/usr/share/anser/firefox-addons/`, with its license notice. You can select one later while offline.
+- `amo:` selects a public Firefox extension. Use the short name from its Mozilla Add-ons URL. Anser caches the signed XPI after the first download. An image prepared with that extension includes the cached copy. Omafox also needs a native host and a theme hook. Anser builds the host from verified upstream source and configures the hook for the selected profiles.
+
+Use `anser diff` to see which profile each operation affects. Close a profile before applying changes to its extensions. Firefox verifies the XPI when it installs the extension. Anser provisions the default profile during user setup. If a named profile is missing, create it in Firefox and run `sudo anser apply` again.
+
+To remove an extension that Anser installed, remove its entry from the list. An empty list releases all extensions that Anser installed in that profile. Anser preserves extensions installed by the user. Add the entry again to reinstall the extension.
 
 ## Web apps
 

@@ -9,6 +9,7 @@ apps {
   firefox {
     enable = true;
     default = ["browser", "pdf"];
+    addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
     exclude_schemes = ["mailto"];
   }
   chromium.enable = false;

@@ -17,7 +17,7 @@ Both `anserize.py` and `try.py` also search `.local/tools/bin/` for executable f
 
 ## Prepare an ISO
 
-1. Edit `profile.asr` in the project directory. [Profile reference](PROFILE.md)
+1. Edit `profile.asr` in the project directory. If you select local Firefox extensions, put their signed XPI files in `.local/firefox-addons/`. [Profile reference](PROFILE.md)
 2. Run `./iso.py list` to create the `iso/` directory and list its contents.
 3. If you have the original ISO, put it in `iso/`. If you have the matching `.iso.sig` file, put it beside the ISO.
 4. From the project directory, run the command below.
