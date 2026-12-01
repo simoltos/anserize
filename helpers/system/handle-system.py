@@ -169,6 +169,8 @@ def main():
     for pkg in sorted(set(packages.get("remove", [])) & installed):
         print(f"Remove package {pkg}", flush=True)
     if action == "diff":
+        for path, _ in manage.panel_changes(UPSTREAM, plan.get("agents", {}).get("hide_in_panel", [])):
+            print(f"Update agent panel in {path}", flush=True)
         homes(plan, previous, False)
         return
     if action != "apply" or os.geteuid() != 0:

@@ -5,6 +5,43 @@ import re
 from pathlib import Path
 
 
+def panel_changes(upstream, hidden):
+    """Return the QML edits that affect only the top bar agent panel."""
+    folder = upstream / "shell/plugins/agents"
+    panel = folder / "Panel.qml"
+    main = folder / "Main.qml"
+    marker = "// Anser panel: "
+    choices = re.compile(r"(?ms)(^  readonly property var addProviders: \[\n)(.*?)(^  \])")
+    row = re.compile(r'(?m)^([ \t]*)(?:// Anser panel: )?(\{ providerId: "([^"]+)",[^\n]+)$')
+
+    def filter_row(match):
+        indent, entry, name = match.groups()
+        return indent + (marker if name in hidden else "") + entry
+
+    if panel.is_file() or hidden:
+        original = panel.read_text()
+        updated, count = choices.subn(
+            lambda part: part[1] + row.sub(filter_row, part[2]) + part[3], original
+        )
+        if hidden and count != 1:
+            raise ValueError(f"Cannot identify the account choices in {panel}.")
+        if updated != original:
+            yield panel, updated
+
+    if main.is_file() or hidden:
+        original = main.read_text()
+        guard = r"(?m)^    if \(\[[^\n]*\]\.includes\(id\)\) return false // Anser panel\n"
+        updated = re.sub(guard, "", original)
+        if hidden:
+            anchor = "  function providerEnabled(id) {\n"
+            if updated.count(anchor) != 1:
+                raise ValueError(f"Cannot identify the provider check in {main}.")
+            code = f"    if ({json.dumps(hidden)}.includes(id)) return false // Anser panel\n"
+            updated = updated.replace(anchor, anchor + code)
+        if updated != original:
+            yield main, updated
+
+
 def set_login_feedback(write):
     path = Path("/usr/bin/omarchy-agent-account-add")
     text = path.read_text()

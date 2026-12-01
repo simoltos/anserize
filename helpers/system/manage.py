@@ -10,14 +10,14 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .agents import set_agents, set_login_feedback
+    from .agents import panel_changes, set_agents, set_login_feedback
     from .branding import brand_home, set_branding
     from .defaults import set_defaults
     from .files import file_associations, file_defaults, file_manager, file_portal
     from .firefox_desktop import set_browser_routes
     from .neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
 else:
-    from agents import set_agents, set_login_feedback
+    from agents import panel_changes, set_agents, set_login_feedback
     from branding import brand_home, set_branding
     from defaults import set_defaults
     from files import file_associations, file_defaults, file_manager, file_portal
@@ -349,6 +349,8 @@ def system_rules(policy):
     excluded = policy.get("agents", {}).get("exclude", [])
     if excluded:
         changed |= set_agents(excluded, UPSTREAM, write)
+    for path, content in panel_changes(UPSTREAM, policy.get("agents", {}).get("hide_in_panel", [])):
+        changed |= write(path, content)
     if policy.get("agents", {}).get("login_feedback"):
         changed |= set_login_feedback(write)
     changed |= web_bindings(policy)

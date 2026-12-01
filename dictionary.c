@@ -87,6 +87,8 @@ static const struct setting settings[] = {
     {"packages.extra", "[]", NULL},
 };
 
+static const char *const agents[] = {"claude", "codex"};
+
 #define LENGTH(a) (sizeof (a) / sizeof *(a))
 
 static json_object *role_list(unsigned mask)
@@ -116,6 +118,8 @@ json_object *defaults(void)
         json_object_object_add(all, strf("webapps.%s.enable", webapps[i].name), json_object_new_boolean(true));
     for (size_t i = 0; i < LENGTH(settings); i++)
         json_object_object_add(all, settings[i].name, parse_json(settings[i].original));
+    for (size_t i = 0; i < LENGTH(agents); i++)
+        json_object_object_add(all, strf("agents.%s.show_in_panel", agents[i]), json_object_new_boolean(true));
     return all;
 }
 
@@ -441,6 +445,13 @@ json_object *make_plan(json_object *overrides, const char *source)
     copy_change(plan, all, base, "apps.voxtype.choose_model", "dictation", "choose_model");
     copy_change(plan, all, base, "agents.exclude", "agents", "exclude");
     copy_change(plan, all, base, "agents.login_feedback", "agents", "login_feedback");
+    json_object *hidden = json_object_new_array();
+    for (size_t i = 0; i < LENGTH(agents); i++)
+        if (!json_object_get_boolean(get(all, strf("agents.%s.show_in_panel", agents[i]))))
+            add_name(hidden, agents[i]);
+    if (json_object_array_length(hidden))
+        assign(plan, "agents", "hide_in_panel", hidden);
+    json_object_put(hidden);
     if (changed(all, base, "desktop.branding"))
         assign_bool(plan, "branding", "desktop");
     const char *choice = string_at(all, "dictation.default");
