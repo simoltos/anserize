@@ -71,6 +71,7 @@ static const struct setting settings[] = {
     {"apps.neovim.omarchy", "true", NULL},
     {"apps.neovim.cmdline", "\"popup\"", "popup bottom"},
     {"apps.firefox.exclude_schemes", "[]", "mailto"},
+    {"apps.firefox.addons", "[]", NULL},
     {"apps.starship.compact", "false", NULL},
     {"apps.voxtype.choose_model", "false", NULL},
     {"desktop.workspace", "\"dwindle\"", "dwindle scrolling floating"},
@@ -248,6 +249,31 @@ static bool app_enabled(json_object *all, const char *name)
     return json_object_get_boolean(get(all, strf("apps.%s.enable", name)));
 }
 
+const char *addon_profile(const char *key)
+{
+    if (strncmp(key, FIREFOX_PROFILES ".", sizeof FIREFOX_PROFILES))
+        return NULL;
+    const char *name = key + sizeof FIREFOX_PROFILES;
+    if (!ends_with(name, ".addons") || strlen(name) <= strlen(".addons"))
+        return NULL;
+    return strf("%.*s", (int)(strlen(name) - strlen(".addons")), name);
+}
+
+static void validate_addons(json_object *list, const char *file, int line)
+{
+    for (size_t i = 0; i < json_object_array_length(list); i++) {
+        const char *ref = json_object_get_string(json_object_array_get_idx(list, i));
+        if (!strcmp(ref, "local:copy-url") || !strcmp(ref, "local:yt-dlp") ||
+            !strcmp(ref, "local:whatsapp-slim"))
+            continue;
+        if (strncmp(ref, "amo:", 4) || !ref[4] || strlen(ref + 4) > 255)
+            fatal("%s:%d: Invalid Firefox add-on %s. Use a known local name or amo:slug.", file, line, ref);
+        for (const unsigned char *p = (const unsigned char *)ref + 4; *p; p++)
+            if (*p < 128 && !isalnum(*p) && !strchr("-_~", *p))
+                fatal("%s:%d: Invalid character in the Mozilla add-on name %s.", file, line, ref);
+    }
+}
+
 static void require_app(json_object *all, json_object *base, json_object *overrides, const char *file,
                         const char *option, const char *app)
 {
@@ -261,16 +287,21 @@ json_object *make_plan(json_object *overrides, const char *source)
     json_object *base = defaults();
     json_object *all = defaults();
     json_object_object_foreach(overrides, name, assignment) {
+        if (addon_profile(name))
+            json_object_object_add(base, name, json_object_new_array());
         json_object *original = get(base, name);
         int line = json_object_get_int(get(assignment, "line"));
         if (!original)
             fatal("%s:%d: Unknown option %s.", source, line, name);
         json_object *value = get(assignment, "value");
         validate_value(source, line, name, value, original);
+        if (!strcmp(name, "apps.firefox.addons") || addon_profile(name))
+            validate_addons(value, source, line);
         json_object_object_add(all, name, json_object_get(value));
     }
     require_app(all, base, overrides, source, "apps.ghostty.font_size_pt", "ghostty");
     require_app(all, base, overrides, source, "apps.firefox.exclude_schemes", "firefox");
+    require_app(all, base, overrides, source, "apps.firefox.addons", "firefox");
     require_app(all, base, overrides, source, "apps.neovim.cmdline", "neovim");
     if (app_enabled(all, "folio") && app_enabled(all, "nautilus"))
         fatal("%s: Folio and Nautilus share a file manager service. Turn off one of these applications.", source);
@@ -279,6 +310,16 @@ json_object *make_plan(json_object *overrides, const char *source)
     const char *owners[ROLE_COUNT] = {0};
     int claims[ROLE_COUNT] = {0};
     json_object *plan = json_object_new_object();
+    json_object_object_foreach(overrides, profile_key, entry) {
+        const char *profile_name = addon_profile(profile_key);
+        if (profile_name) {
+            require_app(all, base, overrides, source, profile_key, "firefox");
+            json_object *list = get(entry, "value");
+            if (json_object_array_length(list))
+                json_object_object_add(section(section(plan, "browser"), "profiles"),
+                                       profile_name, json_object_get(list));
+        }
+    }
     json_object *install = json_object_new_array();
     json_object *remove = json_object_new_array();
     json_object *launchers = json_object_new_array();
@@ -371,6 +412,7 @@ json_object *make_plan(json_object *overrides, const char *source)
     }
     if (app_enabled(all, "firefox")) {
         assign_bool(plan, "browser", "enabled");
+        copy_change(plan, all, base, "apps.firefox.addons", "browser", "addons");
         copy_change(plan, all, base, "apps.firefox.exclude_schemes", "browser", "exclude_schemes");
         if (owners[BROWSER] && !strcmp(owners[BROWSER], "firefox.desktop"))
             put_string(section(section(plan, "browser"), "firefox_sites"), "ChatGPT", "https://chatgpt.com");

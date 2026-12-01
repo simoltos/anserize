@@ -24,6 +24,8 @@ json_object *parse_json(const char *text);
 json_object *parse_asr(const char *path, const char *contents);
 json_object *read_asr(const char *path);
 json_object *defaults(void);
+#define FIREFOX_PROFILES "apps.firefox.profiles"
+const char *addon_profile(const char *key);
 json_object *make_plan(json_object *overrides, const char *source);
 void show_defaults(void);
 

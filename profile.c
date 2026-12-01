@@ -102,14 +102,14 @@ static json_object *string(struct parser *parser)
     syntax(parser, "Unterminated string.");
 }
 
-static const char *key(struct parser *parser)
+static const char *key(struct parser *parser, bool profile_name)
 {
     space(parser);
     if (*parser->next == '"') {
         json_object *value = string(parser);
         const char *name = strf("%s", json_object_get_string(value));
         json_object_put(value);
-        if (!*name || strchr(name, '.') || strchr(name, '\n'))
+        if (!*name || (!profile_name && strchr(name, '.')) || strpbrk(name, "\n\r"))
             syntax(parser, "Use a single key between the quotes.");
         return name;
     }
@@ -162,8 +162,11 @@ static json_object *value(struct parser *parser)
     syntax(parser, "Expected a boolean, integer, quoted string, or list.");
 }
 
-static bool is_block(json_object *dictionary, const char *path)
+static bool is_block(json_object *dictionary, const char *path, unsigned parts)
 {
+    if (!strcmp(path, FIREFOX_PROFILES) ||
+        (parts == 4 && !strncmp(path, FIREFOX_PROFILES ".", sizeof FIREFOX_PROFILES)))
+        return true;
     size_t length = strlen(path);
     json_object_object_foreach(dictionary, name, original) {
         (void)original;
@@ -173,26 +176,37 @@ static bool is_block(json_object *dictionary, const char *path)
     return false;
 }
 
-static void statements(struct parser *parser, const char *prefix, unsigned depth)
+static const char *next_key(struct parser *parser, const char *prefix, unsigned parts)
+{
+    const char *name = key(parser, prefix && !strcmp(prefix, FIREFOX_PROFILES));
+    if (prefix && !strncmp(prefix, FIREFOX_PROFILES ".", sizeof FIREFOX_PROFILES) &&
+        (parts != 4 || strcmp(name, "addons")))
+        syntax(parser, "Expected addons after the Firefox profile name.");
+    return prefix ? strf("%s.%s", prefix, name) : name;
+}
+
+static void statements(struct parser *parser, const char *prefix, unsigned depth, unsigned prefix_parts)
 {
     if (depth > 16)
         syntax(parser, "Too many nested blocks.");
     space(parser);
     while (*parser->next && *parser->next != '}') {
         unsigned line = parser->line;
-        const char *name = key(parser);
-        const char *path = prefix ? strf("%s.%s", prefix, name) : name;
+        unsigned parts = prefix_parts;
+        const char *path = next_key(parser, prefix, parts++);
         while (take(parser, '.'))
-            path = strf("%s.%s", path, key(parser));
+            path = next_key(parser, path, parts++);
         if (strlen(path) > 256)
             syntax(parser, "Key is too long.");
         if (take(parser, '{')) {
-            if (!is_block(parser->dictionary, path))
+            if (!is_block(parser->dictionary, path, parts))
                 fatal("%s:%u: Unknown block %s.", parser->file, line, path);
-            statements(parser, path, depth + 1);
+            statements(parser, path, depth + 1, parts);
             expect(parser, '}');
             take(parser, ';');
         } else {
+            if (!strncmp(path, FIREFOX_PROFILES ".", sizeof FIREFOX_PROFILES) && parts != 5)
+                syntax(parser, "Set the addons list for this Firefox profile.");
             expect(parser, '=');
             json_object *data = value(parser);
             expect(parser, ';');
@@ -214,7 +228,7 @@ json_object *parse_asr(const char *path, const char *contents)
     if (!ends_with(path, ".asr"))
         fatal("Use an .asr profile: %s", path);
     struct parser parser = {path, contents, 1, 1, json_object_new_object(), defaults()};
-    statements(&parser, NULL, 0);
+    statements(&parser, NULL, 0, 0);
     if (*parser.next)
         syntax(&parser, "Unexpected '}'.");
     json_object_put(parser.dictionary);

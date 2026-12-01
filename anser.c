@@ -18,7 +18,8 @@ static const char usage[] = "Usage: anser {diff|apply|check} [FILE.asr]\n"
 
 static bool live_key(const char *name)
 {
-    return !strcmp(name, "apps.foot.enable") || !strcmp(name, "packages.extra") ||
+    return addon_profile(name) || !strcmp(name, "apps.firefox.addons") ||
+           !strcmp(name, "apps.foot.enable") || !strcmp(name, "packages.extra") ||
            !strcmp(name, "apps.ghostty.font_size_pt") ||
            !strcmp(name, "apps.neovim.cmdline") || !strcmp(name, "desktop.workspace");
 }
@@ -27,6 +28,15 @@ static bool show_changes(json_object *previous, json_object *next)
 {
     bool supported = true;
     json_object *base = defaults();
+    json_object *profiles[] = {previous, next};
+    for (size_t i = 0; i < 2; i++) {
+        if (!profiles[i]) continue;
+        json_object_object_foreach(profiles[i], name, entry) {
+            (void)entry;
+            if (addon_profile(name))
+                json_object_object_add(base, name, json_object_new_array());
+        }
+    }
     json_object_object_foreach(base, key, original) {
         json_object *before = get(get(previous, key), "value");
         json_object *after = get(get(next, key), "value");
