@@ -2,6 +2,7 @@
 
 import json
 import os
+import pwd
 import re
 import stat
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 if __package__:
+    from . import desktop_icons, desktop_icons_backport
     from .agents import panel_changes, reconcile_user, set_agents, set_login_feedback
     from .branding import brand_home, set_branding
     from .defaults import set_defaults
@@ -17,6 +19,8 @@ if __package__:
     from .firefox_desktop import set_browser_routes
     from .neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
 else:
+    import desktop_icons
+    import desktop_icons_backport
     from agents import panel_changes, reconcile_user, set_agents, set_login_feedback
     from branding import brand_home, set_branding
     from defaults import set_defaults
@@ -52,6 +56,21 @@ def write(path, data, mode=None):
         finally:
             stage.unlink(missing_ok=True)
     return True
+
+
+def desktop_users():
+    for account in pwd.getpwall():
+        home = Path(account.pw_dir)
+        if 1000 <= account.pw_uid < 65534 and home.parent == Path("/home") and home.is_dir():
+            if os.geteuid() in (0, account.pw_uid):
+                yield account
+
+
+def run_for_user(account, args, **options):
+    if os.geteuid() != account.pw_uid:
+        args = ["runuser", "-u", account.pw_name, "--", *args]
+    subprocess.run(args, check=True, env={"PATH": "/usr/bin:/bin", "HOME": account.pw_dir,
+                                         "USER": account.pw_name}, **options)
 
 
 def remove_entries(folder, ids):
@@ -411,6 +430,9 @@ def system_rules(policy):
         changed |= write(refresh, text)
     if policy.get("branding", {}).get("desktop"):
         changed |= set_branding(UPSTREAM, DATA, write)
+    if desktop_icons_backport.ensure(policy.get("desktop_icons", {}).get("enable", False)):
+        desktop_icons.mark_provider_change(write)
+        changed = True
     return changed
 
 
@@ -445,6 +467,7 @@ def install_policy(profile, source):
         or files
         or roles
         or "dock" in profile
+        or "desktop_icons" in profile
         or defaults
         or RULES.exists()
     ):
@@ -459,6 +482,8 @@ def install_policy(profile, source):
         "defaults": defaults,
         "roles": roles,
     }
+    if "desktop_icons" in profile:
+        policy["desktop_icons"] = profile["desktop_icons"]
     if "dock" in profile:
         policy["pins"] = profile["dock"]["pins"]
     changed = False
@@ -488,6 +513,12 @@ if __name__ == "__main__":
         rules = json.loads(RULES.read_text())
         if sys.argv[1:] == ["system"]:
             system_rules(rules)
+            if desktop_icons.GENERATION.is_file():
+                for account in desktop_users():
+                    if Path(f"/run/user/{account.pw_uid}/hypr").is_dir():
+                        run_for_user(account, [sys.executable, "-BE", __file__, "icons-user"])
+        elif sys.argv[1:] == ["icons-user"]:
+            desktop_icons.reconcile_user(rules.get("desktop_icons", {}), Path.home(), True, write)
         elif sys.argv[1:] == ["agent-user"]:
             reconcile_user(rules.get("agents", {}), Path.home(), True, write)
         elif sys.argv[1:] == ["stock-neovim"]:
@@ -499,6 +530,8 @@ if __name__ == "__main__":
                 brand_home(DATA / "branding", Path.home(), write)
         elif sys.argv[1:] == ["user"]:
             user_rules(rules, Path.home())
+            if os.geteuid() != 0:
+                desktop_icons.reconcile_user(rules.get("desktop_icons", {}), Path.home(), True, write)
             if rules.get("browser"):
                 subprocess.run([LOCAL / "firefox-webapps.py", "prune"], check=True)
         else:

@@ -75,6 +75,9 @@ static const struct setting settings[] = {
     {"apps.starship.compact", "false", NULL},
     {"apps.voxtype.choose_model", "false", NULL},
     {"desktop.workspace", "\"dwindle\"", "dwindle scrolling floating"},
+    {"desktop.icons.enable", "false", NULL},
+    {"desktop.icons.size", "40", "32 40 56"},
+    {"desktop.icons.spacing", "8", "4 8 16"},
     {"desktop.branding", "\"omarchy\"", "omarchy anser"},
     {"dock.pins", "[\"org.gnome.Nautilus\",\"chromium\",\"foot\",\"omacalc\",\"omawrite\",\"X\",\"YouTube\"]", NULL},
     {"menu.terminals", "[\"alacritty\",\"foot\",\"ghostty\",\"kitty\"]", "alacritty foot ghostty kitty"},
@@ -259,7 +262,8 @@ static void validate_value(const char *file, int line, const char *name,
         const struct setting *setting = &settings[i];
         if (strcmp(setting->name, name) || !setting->choices)
             continue;
-        if (type == json_type_string && !match_word(setting->choices, json_object_get_string(value)))
+        if ((type == json_type_string || type == json_type_int) &&
+            !match_word(setting->choices, json_object_get_string(value)))
             fatal("%s:%d: Use one of [%s] for %s.", file, line, setting->choices, name);
         if (type == json_type_array)
             for (size_t j = 0; j < json_object_array_length(value); j++)
@@ -469,6 +473,13 @@ json_object *make_plan(json_object *overrides, const char *source)
         add_name(install, package);
     }
 
+    // Forward only explicit preferences. Omission releases settings in existing user homes.
+    const char *const icon_options[] = {"enable", "size", "spacing"};
+    for (size_t i = 0; i < LENGTH(icon_options); i++) {
+        const char *name = strf("desktop.icons.%s", icon_options[i]);
+        if (get(overrides, name))
+            assign(plan, "desktop_icons", icon_options[i], get(all, name));
+    }
     copy_change(plan, all, base, "desktop.workspace", "workspace", "default");
     if (app_enabled(all, "ghostty"))
         assign(plan, "ghostty", "font_size_pt", get(all, "apps.ghostty.font_size_pt"));

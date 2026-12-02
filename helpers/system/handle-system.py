@@ -70,21 +70,11 @@ def personal(home, plan, previous, apply):
         setting(path, None, apply)
 
 
-def users():
-    for entry in pwd.getpwall():
-        if 1000 <= entry.pw_uid < 65534 and Path(entry.pw_dir).parent == Path("/home"):
-            if os.geteuid() in (0, entry.pw_uid) and Path(entry.pw_dir).is_dir():
-                yield entry
-
-
 def homes(plan, previous, apply):
     personal(Path("/etc/skel"), plan, previous, apply)
-    for user in users():
+    for account in manage.desktop_users():
         args = [sys.executable, "-BE", __file__, "user", "apply" if apply else "diff"]
-        if os.geteuid() != user.pw_uid:
-            args = ["runuser", "-u", user.pw_name, "--", *args]
-        subprocess.run(args, check=True, input=json.dumps([plan, previous]), text=True,
-                       env={"PATH": "/usr/bin:/bin", "HOME": user.pw_dir, "USER": user.pw_name})
+        manage.run_for_user(account, args, input=json.dumps([plan, previous]), text=True)
 
 
 def verified_package(path, checksum):
@@ -132,6 +122,7 @@ def main():
         plan, previous = json.load(sys.stdin)
         home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
         apply = sys.argv[2] == "apply"
+        manage.desktop_icons.reconcile_user(plan.get("desktop_icons", {}), home, apply, manage.write)
         manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write)
         firefox_addons.reconcile(plan.get("browser", {}), apply)
         personal(home, plan, previous, apply)
@@ -173,6 +164,7 @@ def main():
     for pkg in sorted(set(packages.get("remove", [])) & installed):
         print(f"Remove package {pkg}", flush=True)
     if action == "diff":
+        manage.desktop_icons_backport.ensure(plan.get("desktop_icons", {}).get("enable", False), apply=False)
         for path, _ in manage.panel_changes(UPSTREAM, plan.get("agents", {}).get("hide_in_panel", [])):
             print(f"Update agent panel in {path}", flush=True)
         homes(plan, previous, False)

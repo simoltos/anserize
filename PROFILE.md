@@ -131,6 +131,9 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | Key | Accepted values | ISO default | Change after installation | Effect |
 | --- | --- | --- | --- | --- |
 | `desktop.workspace` | `"dwindle"`, `"scrolling"`, `"floating"` | `"dwindle"` | Yes | Sets the default workspace layout. |
+| `desktop.icons.enable` | Boolean | `false` | Yes | Controls desktop icons on floating workspaces. |
+| `desktop.icons.size` | `32`, `40`, `56` | `40` | Yes | Sets the icon size in logical pixels. |
+| `desktop.icons.spacing` | `4`, `8`, `16` | `8` | Yes | Sets the space between desktop items in logical pixels. |
 | `desktop.branding` | `"omarchy"`, `"anser"` | `"omarchy"` | No | Sets the artwork and names on the installed system. Use the ISO tool option `--rebrand` for the installer artwork. |
 | `dock.pins` | List of desktop entry IDs | `["org.gnome.Nautilus", "chromium", "foot", "omacalc", "omawrite", "X", "YouTube"]` | No | Sets the complete dock order. Omit the `.desktop` suffix. Anser skips launchers that the profile removes. |
 | `menu.terminals` | Any selection from the default list | `["alacritty", "foot", "ghostty", "kitty"]` | No | Sets the terminal choices in the Omarchy menus. |
@@ -142,6 +145,26 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `agents.NAME.show_in_panel` | Boolean | `true` | Yes | Shows the provider in the top bar agent panel. |
 | `agents.NAME.default` | Boolean | `false` | Yes | Selects the default agent for each desktop user. |
 | `agents.NAME.install` | Boolean | `false` | Yes | Installs the agent for each desktop user if the executable is missing. |
+
+### Desktop icons
+
+This profile enables desktop icons. Size and spacing are independent preferences.
+
+```text
+desktop.icons {
+  enable = true;
+  size = 40;
+  spacing = 8;
+}
+```
+
+On Omarchy 4.5.0, Anser installs the included desktop component when you enable it. On a system that supplies the component, Anser uses the installed version. Icons appear on floating workspaces. The shell opens files with their default applications and supports transfers between the desktop and Folio.
+
+Anser applies each declared preference to new and existing desktop users. You can set size and spacing separately from visibility. If you omit a setting, Anser releases that preference. It restores the user's earlier value if the current value still matches the value that Anser set. Anser preserves other changes to the shell configuration.
+
+On Omarchy 4.5.0, disabling or omitting `enable` removes the component that Anser installed. A system with native support uses its usual visibility setting when you omit `enable`. Your desktop files and their saved positions remain available.
+
+### Agents
 
 Use `claude` or `codex` for `NAME`. Select one default agent at most. You can install both agents. You can also select a default agent before installation.
 

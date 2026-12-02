@@ -1,0 +1,1487 @@
+Omarchy desktop icons for Omarchy 4.5.0 x86_64.
+Source: https://github.com/simoltos/omarchy/commit/d13737b4a825932fb0c339e17bfd12241515eae3
+The backport uses separate file names to allow a later distribution package to take ownership.
+
+Copyright (c) David Heinemeier Hansson
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+diff --git a/usr/bin/omarchy b/usr/bin/omarchy
+index 3f812dffbacde83fdd311be2bec232e7c33cc832..96841d4f4fa95cb3186bce2d45062537e95d6793 100755
+--- a/usr/bin/omarchy
++++ b/usr/bin/omarchy
+@@ -45,4 +45,5 @@ GROUP_DESCRIPTIONS[debug]="Diagnostics and support logs"
+ GROUP_DESCRIPTIONS[finalize]="Finalize user setup"
+ GROUP_DESCRIPTIONS[default]="Default application selection"
++GROUP_DESCRIPTIONS[desktop]="Desktop icons and their appearance"
+ GROUP_DESCRIPTIONS[dev]="Omarchy development tools"
+ GROUP_DESCRIPTIONS[disk]="Disk performance helpers"
+diff --git a/usr/bin/omarchy-desktop-icons-anser b/usr/bin/omarchy-desktop-icons-anser
+new file mode 100755
+index 0000000000000000000000000000000000000000..59132188f34ba7a12710f0e6cc60072aba77ac55
+--- /dev/null
++++ b/usr/bin/omarchy-desktop-icons-anser
+@@ -0,0 +1,59 @@
++#!/bin/bash
++
++# omarchy:group=desktop
++# omarchy:name=icons
++# omarchy:summary=Configure icons on floating workspaces
++# omarchy:subcommand=visibility [floating|off|toggle] — Show icons on floating workspaces or turn them off
++# omarchy:subcommand=size [32|40|56] — Set the icon size in logical pixels
++# omarchy:subcommand=spacing [4|8|16] — Set the space between desktop items in logical pixels
++# omarchy:subcommand=pin <desktop-id> — Add an installed application to the desktop
++# omarchy:examples=omarchy desktop icons visibility floating | omarchy desktop icons pin omacalc
++
++set -euo pipefail
++
++source omarchy-shell-config
++
++plugin="omarchy.desktop-icons"
++usage="Usage: omarchy desktop icons <visibility [floating|off|toggle] | size [32|40|56] | spacing [4|8|16] | pin <desktop-id>>"
++(( $# <= 2 )) || fail "$usage"
++case "${1:-}" in
++  visibility)
++    current=$(jq -r 'if (.disabledPlugins // [] | index("omarchy.desktop-icons")) == null then "floating" else "off" end' "$(source_file)")
++    case "${2-}" in
++      "") echo "$current" ;;
++      floating) omarchy-plugin-enable "$plugin" ;;
++      off) omarchy-plugin-disable "$plugin" ;;
++      toggle)
++        if [[ $current == "floating" ]]; then
++          omarchy-plugin-disable "$plugin"
++        else
++          omarchy-plugin-enable "$plugin"
++        fi
++        ;;
++      *) fail "$usage" ;;
++    esac
++    ;;
++  size|spacing)
++    if [[ $1 == "size" ]]; then
++      key=iconSize
++      default=40
++      choices='^(32|40|56)$'
++    else
++      key=spacing
++      default=8
++      choices='^(4|8|16)$'
++    fi
++    if (( $# == 1 )); then
++      jq -r --arg key "$key" --argjson fallback "$default" '.desktopIcons[$key] // $fallback' "$(source_file)"
++    else
++      [[ $2 =~ $choices ]] || fail "$usage"
++      commit "$NORMALIZE | .desktopIcons[\$key] = \$value" --arg key "$key" --argjson value "$2"
++    fi
++    ;;
++  pin)
++    (( $# == 2 )) || fail "$usage"
++    exec python3 "$OMARCHY_PATH/shell/plugins/anser-desktop-icons/files.py" pin "$2"
++    ;;
++  --help|-h) echo "$usage" ;;
++  *) fail "$usage" ;;
++esac
+diff --git a/usr/share/omarchy/default/hypr/workspace-modes.lua b/usr/share/omarchy/default/hypr/workspace-modes.lua
+index 07eed95562aaf366e811223038d38d8585c8459f..71dfa1ce06251750a54c5a87394828f1304610e0 100644
+--- a/usr/share/omarchy/default/hypr/workspace-modes.lua
++++ b/usr/share/omarchy/default/hypr/workspace-modes.lua
+@@ -76,4 +76,15 @@ local function floating_workspace(id)
+ end
+
++function M.floating_monitors()
++  local names = {}
++  for _, monitor in ipairs(hl.get_monitors()) do
++    local workspace = monitor.active_workspace
++    if not monitor.is_mirror and not monitor.active_special_workspace and workspace and floating_workspace(workspace.id) then
++      names[#names + 1] = monitor.name
++    end
++  end
++  return names
++end
++
+ local function anything_floats()
+   if default_mode == "floating" then
+@@ -389,4 +400,5 @@ function o.workspace_mode(spec)
+       set_up_floating()
+     end
++    hl.dispatch(hl.dsp.event("omarchy-workspace-mode"))
+     return
+   end
+@@ -409,4 +421,5 @@ function o.workspace_mode(spec)
+   sync_open_rules()
+   update_input()
++  hl.dispatch(hl.dsp.event("omarchy-workspace-mode"))
+ end
+
+diff --git a/usr/share/omarchy/default/i18n/en/menu.json b/usr/share/omarchy/default/i18n/en/menu.json
+index 37780342e7926c7cc1f4e1f7159b8b7998f2448c..2f08599aa0a6dde1edcb2e89f8a8f23a21b2d5ec 100644
+--- a/usr/share/omarchy/default/i18n/en/menu.json
++++ b/usr/share/omarchy/default/i18n/en/menu.json
+@@ -1295,4 +1295,34 @@
+   "update.password.user": {
+     "label": "User"
++  },
++  "appearance.desktop": {
++    "label": "Desktop"
++  },
++  "appearance.desktop.enabled": {
++    "label": "Show in Floating"
++  },
++  "appearance.desktop.size": {
++    "label": "Icon Size"
++  },
++  "appearance.desktop.size.small": {
++    "label": "Small"
++  },
++  "appearance.desktop.size.medium": {
++    "label": "Medium"
++  },
++  "appearance.desktop.size.large": {
++    "label": "Large"
++  },
++  "appearance.desktop.spacing": {
++    "label": "Icon Spacing"
++  },
++  "appearance.desktop.spacing.compact": {
++    "label": "Compact"
++  },
++  "appearance.desktop.spacing.normal": {
++    "label": "Normal"
++  },
++  "appearance.desktop.spacing.wide": {
++    "label": "Wide"
+   }
+ }
+diff --git a/usr/share/omarchy/default/i18n/en/shell.json b/usr/share/omarchy/default/i18n/en/shell.json
+index 235c89e45d37d83ff37e535c4096eac74637abe8..3228aceaf9c8b50d041fd8bf349451c049a5c6cb 100644
+--- a/usr/share/omarchy/default/i18n/en/shell.json
++++ b/usr/share/omarchy/default/i18n/en/shell.json
+@@ -521,4 +521,11 @@
+   "wifiqr.passwordFailed": "Could not read the Wi-Fi password",
+   "wifiqr.scanToJoin": "Scan to join this network",
+-  "wifiqr.showPassword": "Show password"
++  "wifiqr.showPassword": "Show password",
++  "common.open": "Open",
++  "desktopIcons.copyHere": "Copy Here",
++  "desktopIcons.moveHere": "Move Here",
++  "desktopIcons.pin": "Pin to Desktop",
++  "desktopIcons.rename": "Rename",
++  "desktopIcons.reveal": "Show in Files",
++  "desktopIcons.untrusted": "This launcher does not match an installed application."
+ }
+diff --git a/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc b/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
+index 98a7e1fdb9e463911510dbe297ec34855ee87b84..b14f4c9df40978ed2d95acbb6063ef7246dccd06 100644
+--- a/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
++++ b/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
+@@ -56,4 +56,14 @@
+   "appearance.theme": {"icon":"󰸌","label":"Theme","aliases":["theme","themes"],"action":"omarchy-shell shell summon omarchy.image-picker '{\"source\":\"themes\"}'"},
+   "appearance.background": {"icon":"","label":"Background","aliases":["background","wallpaper"],"action":"background=$(omarchy-theme-bg-switcher); [[ -n $background ]] && omarchy-theme-bg-set \"$background\""},
++  "appearance.desktop": {"icon":"󰍹","label":"Desktop"},
++  "appearance.desktop.enabled": {"icon":"󰍹","label":"Show in Floating","checked":"[[ $(omarchy-desktop-icons-anser visibility) == \"floating\" ]]","action":"omarchy-desktop-icons-anser visibility toggle"},
++  "appearance.desktop.size": {"icon":"󰕰","label":"Icon Size"},
++  "appearance.desktop.size.small": {"icon":"󰕰","label":"Small","checked":"[[ $(omarchy-desktop-icons-anser size) == \"32\" ]]","action":"omarchy-desktop-icons-anser size 32"},
++  "appearance.desktop.size.medium": {"icon":"󰕰","label":"Medium","checked":"[[ $(omarchy-desktop-icons-anser size) == \"40\" ]]","action":"omarchy-desktop-icons-anser size 40"},
++  "appearance.desktop.size.large": {"icon":"󰕰","label":"Large","checked":"[[ $(omarchy-desktop-icons-anser size) == \"56\" ]]","action":"omarchy-desktop-icons-anser size 56"},
++  "appearance.desktop.spacing": {"icon":"󰕰","label":"Icon Spacing"},
++  "appearance.desktop.spacing.compact": {"icon":"󰕰","label":"Compact","checked":"[[ $(omarchy-desktop-icons-anser spacing) == \"4\" ]]","action":"omarchy-desktop-icons-anser spacing 4"},
++  "appearance.desktop.spacing.normal": {"icon":"󰕰","label":"Normal","checked":"[[ $(omarchy-desktop-icons-anser spacing) == \"8\" ]]","action":"omarchy-desktop-icons-anser spacing 8"},
++  "appearance.desktop.spacing.wide": {"icon":"󰕰","label":"Wide","checked":"[[ $(omarchy-desktop-icons-anser spacing) == \"16\" ]]","action":"omarchy-desktop-icons-anser spacing 16"},
+   "appearance.font": {"icon":"","label":"Font","provider":"fonts"},
+   "appearance.top-bar": {"icon":"󰍜","label":"Menu Bar"},
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/BackportMenuRow.qml b/usr/share/omarchy/shell/plugins/anser-desktop-icons/BackportMenuRow.qml
+new file mode 100644
+index 0000000000000000000000000000000000000000..6eeb13fcb0e5304d66a1fae660d453dad689ce40
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/BackportMenuRow.qml
+@@ -0,0 +1,61 @@
++import QtQuick
++import qs.Commons
++import qs.Commons as Commons
++
++// One row of a small popup menu, like the dock's right-click menu: a label,
++// a checkmark when `checked`, and `triggered()` on click. The menu owning it
++// closes itself in its handler. `highlighted` lights it as hover does, for a
++// menu walked with the keyboard. A row that opens a submenu is marked
++// `submenu`; `hovered` lets the menu open it as the pointer arrives.
++Rectangle {
++  id: row
++
++  property string text: ""
++  property bool checked: false
++  property bool highlighted: false
++  property bool submenu: false
++  // The side the submenu opens on, for its mark to point there.
++  property bool submenuBefore: Commons.I18n.rightToLeft
++  readonly property bool hovered: rowMouse.containsMouse
++  // The width the label needs with room kept for a mark after it, for a menu
++  // to size itself to its widest row.
++  readonly property real contentWidth: label.implicitWidth + Style.spacing.controlPaddingX * 3 + Style.font.body
++  signal triggered()
++
++  width: parent ? parent.width : 0
++  height: visible ? Style.spacing.popupRowHeight : 0
++  radius: Style.cornerRadius
++  color: rowMouse.containsMouse || highlighted ? Style.hoverFill : "transparent"
++
++  Text {
++    id: label
++    anchors.verticalCenter: parent.verticalCenter
++    anchors.left: parent.left
++    anchors.leftMargin: Style.spacing.controlPaddingX
++    textFormat: Text.PlainText
++    text: row.text
++    color: Commons.Color.popups.text
++    font.family: Style.font.family
++    font.pixelSize: Style.font.body
++  }
++
++  Text {
++    visible: row.checked || row.submenu
++    anchors.verticalCenter: parent.verticalCenter
++    anchors.right: parent.right
++    anchors.rightMargin: Style.spacing.controlPaddingX
++    textFormat: Text.PlainText
++    text: row.submenu ? (row.submenuBefore ? "‹" : "›") : "✓"
++    color: row.submenu ? Commons.Color.popups.text : Commons.Color.accent
++    font.family: Style.font.family
++    font.pixelSize: Style.font.body
++  }
++
++  MouseArea {
++    id: rowMouse
++    anchors.fill: parent
++    hoverEnabled: true
++    cursorShape: Qt.PointingHandCursor
++    onClicked: row.triggered()
++  }
++}
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopGrid.js b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopGrid.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a9736fc9dfe78d38f59c91c270a6fe1b53ded16
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopGrid.js
+@@ -0,0 +1,31 @@
++// Cells fill down each column. Reserve the user's saved cells before
++// placing the remaining files, including after an output changes size.
++function slots(items, saved, output, columns, rows) {
++  const capacity = columns * rows
++  const pages = Math.ceil(items.length / capacity)
++  const indices = new Map(items.map((entry, index) => [entry.name, index]))
++  const used = new Set()
++  const result = Array(items.length).fill(-1)
++  for (const pos of saved) {
++    if (!pos || pos.output !== output || !indices.has(pos.name)) continue
++    const { column, row, page } = pos
++    if (![column, row, page].every(Number.isInteger) || column < 0 || column >= columns ||
++        row < 0 || row >= rows || page < 0 || page >= pages) continue
++    const slot = page * capacity + column * rows + row
++    if (used.has(slot) || result[indices.get(pos.name)] !== -1) continue
++    used.add(slot)
++    result[indices.get(pos.name)] = slot
++  }
++  let next = 0
++  for (let i = 0; i < items.length; i++) {
++    if (result[i] >= 0) continue
++    while (used.has(next)) next++
++    result[i] = next++
++  }
++  return result
++}
++
++function position(name, output, slot, columns, rows) {
++  return { name, output, page: Math.floor(slot / (columns * rows)),
++           column: Math.floor(slot / rows) % columns, row: slot % rows }
++}
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopIcons.qml b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopIcons.qml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b1b71ad21e48e66d2f05feca6d880822cc840ff
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopIcons.qml
+@@ -0,0 +1,156 @@
++import QtQuick
++import Quickshell
++import Quickshell.Io
++
++Item {
++  id: root
++
++  property string omarchyPath: Quickshell.env("OMARCHY_PATH")
++  property var shell: null
++  property var manifest: null
++  readonly property var config: shell && shell.shellConfig ? shell.shellConfig.desktopIcons || ({}) : ({})
++  readonly property var helper: ["env", "-u", "MALLOC_CONF", "python3", omarchyPath + "/shell/plugins/anser-desktop-icons/files.py"]
++  property string directory: ""
++  property var items: []
++  property var positions: []
++  property var dragItem: null
++  property bool draggingIcon: false
++  signal internalDrop(string output, string name, point position, point hotspot)
++  signal chooseTransfer(string output, var request, point position)
++  readonly property var directoryPositions: positions.filter(p => p.directory === directory)
++  signal renamed(string oldName, string newName)
++  signal failed(string output, string message)
++
++  DesktopLayout { id: layout }
++
++  readonly property var outputs: {
++    const found = []
++    for (const screen of Quickshell.screens) {
++      if (layout.isFloating(screen.name)) found.push(screen)
++    }
++    return found
++  }
++
++  Process {
++    command: root.helper.concat(["watch"])
++    running: root.outputs.length > 0
++    stdout: SplitParser {
++      onRead: line => {
++        try {
++          const snapshot = JSON.parse(line)
++          if (Array.isArray(snapshot.items) && typeof snapshot.directory === "string") {
++            root.directory = snapshot.directory
++            root.items = snapshot.items
++          }
++        } catch (error) {
++          console.warn("Desktop icons:", error)
++        }
++      }
++    }
++  }
++
++  Process {
++    id: action
++    property string origin: ""
++    property string sourceDirectory: ""
++    property string renameFrom: ""
++    stdout: StdioCollector { id: result }
++    stderr: StdioCollector { id: errors }
++    onExited: code => {
++      if (code !== 0) {
++        if (root.directory === sourceDirectory) root.failed(origin, errors.text.trim())
++      } else if (renameFrom !== "") {
++        const name = JSON.parse(result.text)
++        root.savePositions(root.positions.map(p => p.directory === sourceDirectory && p.name === renameFrom ? Object.assign({}, p, {name}) : p))
++        if (root.directory === sourceDirectory) root.renamed(renameFrom, name)
++      }
++      renameFrom = ""
++    }
++  }
++
++  function run(output, verb, name, newName) {
++    if (action.running || !directory) return
++    action.origin = output
++    action.sourceDirectory = directory
++    action.renameFrom = verb === "rename" ? name : ""
++    action.command = helper.concat(verb === "rename" ? [verb, directory, name, newName] : [verb, directory, name])
++    action.running = true
++  }
++
++  function acceptDesktopDrop(event) {
++    if (action.running || !directory || !(event.supportedActions & Qt.CopyAction)) {
++      event.accepted = false
++      return false
++    }
++    // A transfer can fail after the drop returns. Keep source cleanup under
++    // the file helper's control until it has successfully moved the item.
++    event.accept(Qt.CopyAction)
++    return true
++  }
++
++  function desktopDrop(output, target, position, event) {
++    if (!acceptDesktopDrop(event)) return
++    // Native drags round-trip through Qt, which can spell the same URL
++    // differently when its file name contains spaces or non-ASCII characters.
++    if (dragItem && event.formats.includes(dragItem.format)) {
++      if (dragItem.directory === directory)
++        internalDrop(output, dragItem.name, position, dragItem.hotspot)
++      dragItem = null
++      return
++    }
++
++    const urls = event.getDataAsString("text/uri-list").split(/\r?\n/).filter(line => line && !line.startsWith("#"))
++    if (!urls.length || urls.some(url => !/^file:\/\/(?:localhost)?\//i.test(url))) {
++      event.accepted = false
++      return
++    }
++
++    // A local file manager may offer only Copy even when a file can be
++    // moved. Let the user choose before changing any local source path.
++    chooseTransfer(output, {directory, target, urls}, position)
++  }
++
++  function transfer(output, request, operation) {
++    if (action.running || !request) return
++    action.origin = output
++    action.sourceDirectory = request.directory
++    action.renameFrom = ""
++    action.command = helper.concat(["transfer", request.directory, request.target, operation], request.urls)
++    action.running = true
++  }
++
++  function savePositions(next) {
++    positions = next
++    stateFile.setText(JSON.stringify(next) + "\n")
++  }
++
++  function move(output, changes) {
++    // Drop stale entries on the next save, after a complete directory snapshot.
++    const names = new Set(items.map(item => item.name))
++    const retained = positions.filter(p => p.directory !== directory || (names.has(p.name) && p.output !== output))
++    savePositions(retained.concat(changes.map(p => Object.assign({directory}, p))))
++  }
++
++  FileView {
++    id: stateFile
++    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/desktop-icons.json"
++    blockLoading: true
++    atomicWrites: true
++    printErrors: false
++    onLoaded: {
++      try {
++        const saved = JSON.parse(text())
++        if (Array.isArray(saved)) root.positions = saved.filter(p => p && typeof p.name === "string")
++      } catch (error) { console.warn("Desktop icon positions:", error) }
++    }
++  }
++
++  Variants {
++    model: root.outputs
++    DesktopSurface {
++      required property var modelData
++      desktop: root
++      screen: modelData
++    }
++  }
++}
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopLayout.qml b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopLayout.qml
+new file mode 100644
+index 0000000000000000000000000000000000000000..15d37be9ac8709651585fbdbcca345d2659825b5
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopLayout.qml
+@@ -0,0 +1,67 @@
++import QtQuick
++import Quickshell.Hyprland
++import Quickshell.Io
++
++Item {
++  id: root
++
++  property var floatingScreens: []
++  property bool pending: false
++
++  function isFloating(screenName) {
++    return floatingScreens.indexOf(screenName) >= 0
++  }
++
++  function refresh() {
++    pending = true
++    coalesce.restart()
++  }
++
++  Component.onCompleted: refresh()
++
++  // Hyprland can report both versions of an event and several events for a
++  // monitor move. One snapshot covers every output and its special workspace.
++  Timer {
++    id: coalesce
++    interval: 16
++    onTriggered: {
++      if (probe.running) return
++      root.pending = false
++      probe.running = true
++    }
++  }
++
++  Process {
++    id: probe
++    command: ["hyprctl", "repl", "'floating:' .. table.concat(require('default.hypr.workspace-modes').floating_monitors(), '\\n')"]
++    stdout: StdioCollector {
++      onStreamFinished: {
++        if (root.pending) return
++        var reply = String(text).trim()
++        root.floatingScreens = reply.indexOf("floating:") === 0 && reply.length > 9 ? reply.slice(9).split("\n") : []
++      }
++    }
++    onExited: if (root.pending) coalesce.restart()
++  }
++
++  Connections {
++    target: Hyprland
++    function onRawEvent(event) {
++      switch (event.name) {
++      case "custom":
++        if (event.data === "omarchy-workspace-mode") root.refresh()
++        break
++      case "workspacev2":
++      case "activespecialv2":
++      case "activespecial":
++      case "focusedmonv2":
++      case "monitoraddedv2":
++      case "monitorremoved":
++      case "moveworkspacev2":
++      case "configreloaded":
++        root.refresh()
++        break
++      }
++    }
++  }
++}
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopSurface.qml b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopSurface.qml
+new file mode 100644
+index 0000000000000000000000000000000000000000..44051f61cb35057a43439d0da7619a0c1b058121
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopSurface.qml
+@@ -0,0 +1,447 @@
++import QtQuick
++import Quickshell
++import Quickshell.Wayland
++import Quickshell.Hyprland
++import qs.Commons
++import qs.Commons as Commons
++import qs.Ui
++import "DesktopGrid.js" as Grid
++
++PanelWindow {
++  id: win
++
++  required property var desktop
++  readonly property string output: screen ? screen.name : ""
++  readonly property int iconSize: Style.space(desktop.config.iconSize || 40)
++  readonly property int gap: Style.space(desktop.config.spacing ?? 8)
++  readonly property int margin: Style.spacing.sm
++  readonly property int tileW: Math.max(iconSize + Style.space(12), Math.ceil(fontMetrics.averageCharacterWidth * 13))
++  readonly property int tileH: Math.ceil(iconSize + Style.space(8) + fontMetrics.height * 2)
++  readonly property int columns: Math.max(1, Math.floor((width - 2 * margin + gap) / (tileW + gap)))
++  readonly property int fullRows: Math.max(1, Math.floor((height - 2 * margin + gap) / (tileH + gap)))
++  readonly property bool needsPager: desktop.items.length > columns * fullRows
++  readonly property int rows: needsPager ? Math.max(1, Math.floor((height - 2 * margin - pager.height) / (tileH + gap))) : fullRows
++  readonly property var slots: Grid.slots(desktop.items, desktop.directoryPositions, output, columns, rows)
++  readonly property int pages: Math.max(1, Math.ceil(slots.length / (columns * rows)))
++
++  readonly property var pageItems: {
++    const visibleItems = []
++    for (let i = 0; i < slots.length; i++) {
++      if (slotPage(slots[i]) === page) visibleItems.push({ entry: desktop.items[i], index: i, cell: cellOnPage(slots[i]) })
++    }
++    return visibleItems
++  }
++
++  property int page: 0
++  property string selected: ""
++  property string hoveredName: ""
++  property bool pointerDown: false
++  property string editing: ""
++  property string menuFor: ""
++  property var pendingDrop: null
++  property string dropFolder: ""
++  property int menuIndex: -1
++  property string errorText: ""
++
++  anchors { top: true; bottom: true; left: true; right: true }
++  color: "transparent"
++  exclusionMode: ExclusionMode.Normal
++  exclusiveZone: 0
++  WlrLayershell.namespace: "omarchy-desktop-icons"
++  WlrLayershell.layer: WlrLayer.Bottom
++  WlrLayershell.keyboardFocus: selected || pendingDrop ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
++
++  // Keep the background's mouse gestures and input to other surfaces. Only
++  // mapped tiles, the active menu and the overflow buttons accept input here.
++  mask: Region {
++    id: inputMask
++    Region { item: win.desktop.draggingIcon ? keys : null }
++    Region { item: menu.visible ? menu : null }
++    Region { item: pager.visible ? pager : null }
++    Region { item: feedback.visible ? feedback : null }
++  }
++
++  FontMetrics { id: fontMetrics; font.family: Style.font.family; font.pixelSize: Style.font.body }
++
++  function cellOnPage(slot) { return slot % (rows * columns) }
++  function slotPage(slot) { return Math.floor(slot / (rows * columns)) }
++  function choose(name) {
++    selected = name
++    menuFor = ""
++    pendingDrop = null
++    if (editing !== name) editing = ""
++    errorText = ""
++    if (name) keys.forceActiveFocus()
++  }
++  function changePage(next) {
++    page = Math.max(0, Math.min(pages - 1, next))
++    choose("")
++  }
++  onPagesChanged: if (page >= pages) changePage(pages - 1)
++
++  function open(name) {
++    menuFor = ""
++    editing = ""
++    const entry = desktop.items.find(item => item.name === name)
++    if (entry && entry.kind === "launcher" && !entry.trusted) {
++      errorText = Commons.I18n.t("desktopIcons.untrusted")
++      return
++    }
++    selected = ""
++    desktop.run(output, "open", name)
++  }
++  function showMenu(name, x, y, keyboard) {
++    choose(name)
++    positionMenu(x, y)
++    menuIndex = keyboard ? 0 : -1
++    menuFor = name
++  }
++  function positionMenu(x, y) {
++    menu.x = Math.max(0, Math.min(width - menu.width, x))
++    menu.y = Math.max(0, Math.min(height - menu.height, y))
++  }
++
++  function finishTransfer(operation) {
++    const request = pendingDrop
++    pendingDrop = null
++    if (operation) desktop.transfer(output, request, operation)
++  }
++
++  function targetAt(x, y) {
++    for (let i = 0; i < tiles.count; i++) {
++      const tile = tiles.itemAt(i)
++      if (tile && x >= tile.x && x < tile.x + tile.width && y >= tile.y && y < tile.y + tile.height)
++        return tile.entry.kind === "folder" ? tile.name : ""
++    }
++    return ""
++  }
++
++  // This item outlives the source delegate. A file manager can move the file
++  // (and thereby remove its tile) before the native drag loop returns.
++  Item {
++    id: outgoing
++    property var preview: null
++    Drag.dragType: Drag.Automatic
++    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
++    Drag.proposedAction: Qt.MoveAction
++    Drag.imageSource: preview ? preview.url : ""
++    Drag.onDragFinished: {
++      // On Wayland the receiving surface can get its drop after dragFinished.
++      // Keep the source name and hotspot until that drop or the next drag.
++      win.desktop.draggingIcon = false
++      win.pointerDown = false
++      preview = null
++    }
++  }
++
++  function startFileDrag(tile, hotspot) {
++    const uri = Util.fileUrl(desktop.directory + "/" + tile.name)
++    // Identify this native drag from its offered formats without reading from
++    // our own Wayland data pipe while the receiving surface handles the drop.
++    const format = "application/x-omarchy-desktop-icon-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)
++    desktop.dragItem = { name: tile.name, directory: desktop.directory, hotspot, format }
++    desktop.draggingIcon = true
++    outgoing.Drag.hotSpot = hotspot
++    outgoing.Drag.mimeData = {"text/uri-list": uri + "\r\n", [format]: "1"}
++    outgoing.Drag.active = true
++  }
++
++  DropArea {
++    id: surfaceDrop
++    anchors.fill: parent
++    keys: ["text/uri-list"]
++    onEntered: drag => {
++      if (win.desktop.acceptDesktopDrop(drag) && !win.desktop.draggingIcon)
++        win.dropFolder = win.targetAt(drag.x, drag.y)
++    }
++    onPositionChanged: drag => {
++      if (win.desktop.acceptDesktopDrop(drag) && !win.desktop.draggingIcon)
++        win.dropFolder = win.targetAt(drag.x, drag.y)
++    }
++    onExited: win.dropFolder = ""
++    onDropped: drop => {
++      const target = win.targetAt(drop.x, drop.y)
++      win.dropFolder = ""
++      win.desktop.desktopDrop(win.output, target, surfaceDrop.mapToGlobal(drop.x, drop.y), drop)
++    }
++  }
++  function rename(name) {
++    if (!name) return
++    choose(name)
++    editing = name
++  }
++  function drop(index, x, y) {
++    const col = Math.max(0, Math.min(columns - 1, Math.round((x - margin) / (tileW + gap))))
++    const row = Math.max(0, Math.min(rows - 1, Math.round((y - margin) / (tileH + gap))))
++    const slot = page * columns * rows + col * rows + row
++    if (slot === slots[index]) return
++    const other = slots.indexOf(slot)
++    // Keep every other file in its current cell when the drop leaves a gap.
++    desktop.move(output, desktop.items.map((item, i) => {
++      const next = i === index ? slot : (i === other ? slots[index] : slots[i])
++      return Grid.position(item.name, output, next, columns, rows)
++    }))
++  }
++
++  Connections {
++    target: win.desktop
++    function onInternalDrop(screenName, name, position, hotspot) {
++      if (win.output !== screenName) return
++      const index = win.desktop.items.findIndex(item => item.name === name)
++      const point = keys.mapFromGlobal(position.x, position.y)
++      if (index >= 0) win.drop(index, point.x - hotspot.x, point.y - hotspot.y)
++    }
++    function onChooseTransfer(screenName, request, position) {
++      if (win.output !== screenName) return
++      win.choose("")
++      win.pendingDrop = request
++      win.menuIndex = 0
++      const point = keys.mapFromGlobal(position.x, position.y)
++      win.positionMenu(point.x, point.y)
++      keys.forceActiveFocus()
++    }
++    function onDirectoryChanged() { win.page = 0; win.choose("") }
++    function onRenamed(oldName, newName) {
++      if (win.selected === oldName) win.selected = newName
++      if (win.editing === oldName) win.editing = ""
++    }
++    function onFailed(outputName, message) {
++      if (outputName === win.output) win.errorText = message
++    }
++    function onItemsChanged() {
++      if (!win.desktop.items.some(item => item.name === win.selected)) {
++        win.selected = ""
++        win.menuFor = ""
++        win.editing = ""
++      }
++    }
++  }
++
++  FocusScope {
++    id: keys
++    anchors.fill: parent
++    focus: true
++    Keys.onPressed: event => {
++      if (win.editing || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) return
++      const index = win.desktop.items.findIndex(item => item.name === win.selected)
++      if (win.menuFor || win.pendingDrop) {
++        if (event.key === Qt.Key_Escape) win.choose("")
++        else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
++          win.menuIndex = (win.menuIndex + (event.key === Qt.Key_Down ? 1 : 2) + 3) % 3
++        else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
++          (win.pendingDrop ? [copyRow, moveRow, cancelRow] : [openRow, renameRow, revealRow])[Math.max(0, win.menuIndex)].triggered()
++        else return
++      } else if (index >= 0 && (event.key === Qt.Key_Menu ||
++                 (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier))) {
++        const tile = tiles.itemAt(win.pageItems.findIndex(row => row.index === index))
++        if (!tile) return
++        win.showMenu(win.selected, tile.x + tile.width / 2, tile.y + tile.height / 2, true)
++      } else if (event.key === Qt.Key_Escape) win.choose("")
++      else if (event.key === Qt.Key_PageDown) win.changePage(win.page + 1)
++      else if (event.key === Qt.Key_PageUp) win.changePage(win.page - 1)
++      else if (index >= 0 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) win.open(win.selected)
++      else if (index >= 0 && event.key === Qt.Key_F2) win.rename(win.selected)
++      else {
++        const offsets = { [Qt.Key_Up]: -1, [Qt.Key_Down]: 1, [Qt.Key_Left]: -win.rows, [Qt.Key_Right]: win.rows }
++        const offset = offsets[event.key]
++        if (offset === undefined) return
++        const occupied = win.slots.slice().sort((a, b) => a - b)
++        const target = index < 0 ? occupied[0] : win.slots[index] + offset
++        const slot = offset > 0 ? occupied.find(s => s >= target) : occupied.reverse().find(s => s <= target)
++        if (slot !== undefined) {
++          win.page = win.slotPage(slot)
++          win.choose(win.desktop.items[win.slots.indexOf(slot)].name)
++        }
++      }
++      event.accepted = true
++    }
++
++    Repeater {
++      id: tiles
++      model: win.pageItems
++      onItemAdded: (index, item) => inputMask.regions.push(item.hitRegion)
++      onItemRemoved: Qt.callLater(win.updateInput)
++      delegate: Item {
++        id: tile
++        required property var modelData
++        readonly property var entry: modelData.entry
++        readonly property string name: entry.name
++        readonly property int cell: modelData.cell
++        readonly property bool editing: win.editing === name
++        readonly property Region hitRegion: Region { item: tile.visible ? tile : null }
++        property point pressedAt: Qt.point(0, 0)
++        property bool dragging: false
++        width: win.tileW
++        height: win.tileH
++        x: win.margin + Math.floor(cell / win.rows) * (width + win.gap)
++        y: win.margin + (cell % win.rows) * (height + win.gap)
++        z: dragging || editing ? 2 : 0
++        Accessible.role: Accessible.Button
++        Accessible.name: entry.label
++        Accessible.onPressAction: win.open(name)
++
++        Rectangle {
++          anchors.fill: parent
++          radius: Style.cornerRadius
++          visible: mouse.containsMouse || win.selected === tile.name || win.dropFolder === tile.name
++          color: win.selected === tile.name ? Util.alpha(Commons.Color.background, 0.75) : Util.alpha(Commons.Color.background, 0.45)
++          border.width: win.selected === tile.name || win.dropFolder === tile.name ? 1 : 0
++          border.color: Commons.Color.accent
++        }
++        Image {
++          anchors.top: parent.top
++          anchors.topMargin: Style.space(2)
++          anchors.horizontalCenter: parent.horizontalCenter
++          width: win.iconSize
++          height: width
++          sourceSize: Qt.size(width * win.screen.devicePixelRatio, height * win.screen.devicePixelRatio)
++          fillMode: Image.PreserveAspectFit
++          asynchronous: true
++          source: win.desktop.shell && win.desktop.shell.appLibrary
++            ? win.desktop.shell.appLibrary.iconSource(tile.entry.icon)
++            : Quickshell.iconPath(tile.entry.icon)
++        }
++        Text {
++          id: label
++          visible: !tile.editing
++          anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Style.space(2) }
++          height: Math.ceil(fontMetrics.height * 2)
++          text: tile.entry.label
++          textFormat: Text.PlainText
++          font: fontMetrics.font
++          horizontalAlignment: Text.AlignHCenter
++          wrapMode: Text.Wrap
++          elide: Text.ElideRight
++          maximumLineCount: 2
++          color: Commons.Color.foreground
++          style: Text.Outline
++          styleColor: Commons.Color.background
++        }
++        MouseArea {
++          id: mouse
++          anchors.fill: parent
++          enabled: !tile.editing
++          acceptedButtons: Qt.LeftButton | Qt.RightButton
++          hoverEnabled: true
++          onEntered: win.hoveredName = tile.name
++          onExited: if (win.hoveredName === tile.name) win.hoveredName = ""
++          cursorShape: tile.dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
++          onPressed: event => {
++            win.pointerDown = true
++            win.choose(tile.name)
++            tile.pressedAt = Qt.point(event.x, event.y)
++            if (event.button === Qt.RightButton) {
++              win.showMenu(tile.name, tile.x + event.x, tile.y + event.y, false)
++            } else {
++              outgoing.preview = null
++              tile.grabToImage(result => { if (mouse.pressed) outgoing.preview = result })
++            }
++          }
++          onPositionChanged: event => {
++            if (!(pressedButtons & Qt.LeftButton) || tile.dragging) return
++            const dx = event.x - tile.pressedAt.x, dy = event.y - tile.pressedAt.y
++            if (Math.abs(dx) + Math.abs(dy) < Qt.styleHints.startDragDistance) return
++            tile.dragging = true
++            win.startFileDrag(tile, tile.pressedAt)
++          }
++          onReleased: { win.pointerDown = false; tile.dragging = false }
++          onCanceled: { win.pointerDown = false; tile.dragging = false }
++          onDoubleClicked: event => { if (event.button === Qt.LeftButton) win.open(tile.name) }
++        }
++        PanelToolTip {
++          visible: mouse.containsMouse && label.truncated && !tile.dragging && !tile.editing && !win.menuFor
++          text: tile.entry.label
++        }
++        TextField {
++          id: nameField
++          visible: tile.editing
++          width: parent.width
++          anchors.bottom: parent.bottom
++          font.pixelSize: Style.font.body
++          verticalPadding: Style.space(3)
++          onVisibleChanged: if (visible) {
++            text = tile.entry.kind === "launcher" ? tile.name.replace(/\.desktop$/i, "") : tile.name
++            forceActiveFocus()
++            selectAll()
++          }
++          onAccepted: {
++            if (text.length) win.desktop.run(win.output, "rename", tile.name, text)
++          }
++          Keys.onEscapePressed: { win.editing = ""; keys.forceActiveFocus() }
++        }
++      }
++    }
++  }
++
++  function updateInput() { inputMask.changed() }
++
++  BorderSurface {
++    id: menu
++    visible: win.menuFor !== "" || win.pendingDrop !== null
++    width: Math.max(Style.space(150), openRow.contentWidth, renameRow.contentWidth, revealRow.contentWidth, copyRow.contentWidth, moveRow.contentWidth, cancelRow.contentWidth) + contentLeftInset + contentRightInset
++    height: menuRows.height + contentTopInset + contentBottomInset
++    padding: Style.spacing.xs
++    color: Commons.Color.popups.background
++    radius: Style.cornerRadius
++    borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Style.normalBorderWidth)
++    Column {
++      id: menuRows
++      x: menu.contentLeftInset
++      y: menu.contentTopInset
++      width: menu.width - menu.contentLeftInset - menu.contentRightInset
++      BackportMenuRow { id: openRow; visible: !win.pendingDrop; highlighted: win.menuIndex === 0; text: Commons.I18n.t("common.open"); onTriggered: win.open(win.menuFor) }
++      BackportMenuRow { id: renameRow; visible: !win.pendingDrop; highlighted: win.menuIndex === 1; text: Commons.I18n.t("desktopIcons.rename"); onTriggered: win.rename(win.menuFor) }
++      BackportMenuRow {
++        id: revealRow
++        visible: !win.pendingDrop
++        highlighted: win.menuIndex === 2
++        text: Commons.I18n.t("desktopIcons.reveal")
++        onTriggered: { win.desktop.run(win.output, "reveal", win.menuFor); win.choose("") }
++      }
++      BackportMenuRow { id: copyRow; visible: !!win.pendingDrop; highlighted: win.menuIndex === 0; text: Commons.I18n.t("desktopIcons.copyHere"); onTriggered: win.finishTransfer("copy") }
++      BackportMenuRow { id: moveRow; visible: !!win.pendingDrop; highlighted: win.menuIndex === 1; text: Commons.I18n.t("desktopIcons.moveHere"); onTriggered: win.finishTransfer("move") }
++      BackportMenuRow { id: cancelRow; visible: !!win.pendingDrop; highlighted: win.menuIndex === 2; text: Commons.I18n.t("common.cancel"); onTriggered: win.finishTransfer("") }
++    }
++  }
++
++  HyprlandFocusGrab {
++    // Give the wallpaper and applications their first click when the pointer leaves a tile.
++    active: !!win.pendingDrop || (!win.desktop.draggingIcon && win.selected !== "" && (win.pointerDown || win.hoveredName === win.selected || win.editing !== "" || win.menuFor !== ""))
++    windows: [win]
++    onCleared: {
++      win.pendingDrop = null
++      win.selected = ""
++      win.menuFor = ""
++      win.editing = ""
++    }
++  }
++
++  Rectangle {
++    id: feedback
++    visible: !!win.errorText
++    anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter; bottomMargin: win.margin }
++    width: Math.min(win.width, feedbackText.implicitWidth + Style.space(24))
++    height: feedbackText.implicitHeight + Style.space(12)
++    radius: Style.cornerRadius
++    color: Commons.Color.popups.background
++    Text {
++      id: feedbackText
++      anchors.centerIn: parent
++      text: win.errorText
++      textFormat: Text.PlainText
++      color: Commons.Color.foreground
++      font: fontMetrics.font
++    }
++    MouseArea { anchors.fill: parent; onClicked: win.errorText = "" }
++  }
++
++  Row {
++    id: pager
++    visible: win.pages > 1
++    anchors { bottom: parent.bottom; right: parent.right; margins: win.margin }
++    spacing: Style.spacing.xs
++    Button { text: "‹"; enabled: win.page > 0; onClicked: win.changePage(win.page - 1) }
++    Button { text: (win.page + 1) + " / " + win.pages; enabled: false }
++    Button { text: "›"; enabled: win.page + 1 < win.pages; onClicked: win.changePage(win.page + 1) }
++  }
++}
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/files.py b/usr/share/omarchy/shell/plugins/anser-desktop-icons/files.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd5f09c0aaf239eadcc6e22d9a14cddcf3cea3c4
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/files.py
+@@ -0,0 +1,426 @@
++"""Files on the Omarchy desktop. Run all operations as the desktop user."""
++
++import errno
++import json
++import os
++import signal
++import stat
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from gi.repository import Gio, GioUnix, GLib
++
++
++def requested_directory():
++  configured = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
++  return Path(configured) if configured and os.path.isabs(configured) else Path.home() / "Desktop"
++
++
++def desktop_directory(requested):
++  home = Path.home().resolve()
++  directory = requested.resolve()
++  # Omarchy sets XDG_DESKTOP_DIR to HOME on a fresh install.
++  if directory == home or directory in home.parents:
++    directory = (home / "Desktop").resolve()
++  if directory == home or directory in home.parents:
++    raise ValueError("Choose a dedicated desktop directory.")
++  return directory
++
++
++def basename(name):
++  if not name or name in (".", "..") or "/" in name or "\0" in name:
++    raise ValueError("Use a single file name.")
++  return name
++
++
++def launcher_bytes(path):
++  # A copied launcher must match an installed application before it can run.
++  # Check the opened file, including its type, before reading any bytes.
++  limit = 256 * 1024
++  try:
++    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as stream:
++      info = os.fstat(stream.fileno())
++      if stat.S_ISREG(info.st_mode) and info.st_size <= limit:
++        data = stream.read(limit + 1)
++        if len(data) <= limit:
++          return data
++  except OSError:
++    pass
++  return None
++
++
++class Launchers:
++  def __init__(self):
++    self.targets = {}
++    self.sizes = {}
++    self.loaded = False
++
++  def load(self):
++    for app in Gio.AppInfo.get_all():
++      if isinstance(app, GioUnix.DesktopAppInfo) and app.get_filename():
++        try:
++          path = Path(app.get_filename()).resolve(strict=True)
++          size = path.stat().st_size
++        except (OSError, RuntimeError):
++          continue
++        self.targets[path] = app
++        self.sizes.setdefault(size, []).append(path)
++    self.loaded = True
++
++  def find(self, path):
++    if not self.loaded:
++      self.load()
++    target = path.resolve(strict=True)
++    if target in self.targets:
++      return self.targets[target]
++    data = launcher_bytes(path)
++    if data is not None:
++      for installed in self.sizes.get(len(data), []):
++        if launcher_bytes(installed) == data:
++          return self.targets[installed]
++    return None
++
++
++def file_entry(path, launchers):
++  mode = path.stat().st_mode
++  kind, label, trusted = "file", path.name, True
++  if stat.S_ISDIR(mode):
++    kind, icon = "folder", "folder"
++  elif not stat.S_ISREG(mode):
++    return None
++  elif path.suffix.casefold() == ".desktop":
++    app = launchers.find(path)
++    kind, icon, trusted = "launcher", "application-x-executable", app is not None
++    if app:
++      label = app.get_display_name() if path.name.casefold() == app.get_id().casefold() else path.stem
++      if isinstance(app.get_icon(), Gio.ThemedIcon):
++        icon = next((name for name in app.get_icon().get_names() if "/" not in name and ":" not in name), icon)
++  else:
++    mime, _ = Gio.content_type_guess(path.name, None)
++    icon = Gio.content_type_get_generic_icon_name(mime) or "text-x-generic"
++  return {"name": path.name, "label": label, "icon": icon, "kind": kind, "trusted": trusted}
++
++
++def snapshot(directory, launchers):
++  entries = []
++  result = {"directory": str(directory), "items": entries}
++  # A user can move the watched folder and put a link to HOME in its place.
++  # Enumerate the opened directory and refuse to follow a replacement link.
++  try:
++    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
++  except OSError as error:
++    if error.errno in (errno.ENOENT, errno.ELOOP, errno.ENOTDIR):
++      return result
++    raise
++  try:
++    opened = Path(f"/proc/self/fd/{fd}")
++    home = Path.home().resolve()
++    if opened.resolve() in (home, *home.parents):
++      return result
++    for name in os.listdir(fd):
++      if name.startswith("."):
++        continue
++      try:
++        name.encode("utf-8")  # GTK and Qt require a UTF-8 file name.
++        entry = file_entry(opened / name, launchers)
++      except (OSError, RuntimeError, UnicodeError):
++        continue
++      if entry:
++        entries.append(entry)
++  finally:
++    os.close(fd)
++  entries.sort(key=lambda e: (e["kind"] != "folder", e["label"].casefold(), e["name"]))
++  return result
++
++
++def watch():
++  signal.signal(signal.SIGPIPE, signal.SIG_DFL)
++  pending = 0
++  rebind = True
++  monitors = []
++  directory = None
++  launchers = Launchers()
++  flags = Gio.FileMonitorFlags.WATCH_MOVES
++
++  def changed(*unused):
++    nonlocal pending
++    if not pending:
++      pending = GLib.timeout_add(75, publish)
++
++  def watch_path(path):
++    item = Gio.File.new_for_path(str(path))
++    parent = item.get_parent()
++    if not parent:
++      return
++    monitor = parent.monitor_directory(flags, None)
++
++    def path_changed(_monitor, src, dest, _event):
++      nonlocal rebind
++      if src.equal(item) or (dest and dest.equal(item)):
++        rebind = True
++        changed()
++
++    monitor.connect("changed", path_changed)
++    monitors.append(monitor)
++
++  def bind():
++    nonlocal directory
++    for monitor in monitors:
++      monitor.cancel()
++    monitors.clear()
++    GLib.reload_user_special_dirs_cache()
++    requested = requested_directory()
++    paths = {Path(GLib.get_user_config_dir()) / "user-dirs.dirs", requested, Path.home() / "Desktop"}
++    # Watch links too, so changing a link target moves the live desktop.
++    paths.update(p for p in requested.parents if p.is_symlink())
++    try:
++      target = desktop_directory(requested)
++      if target != directory:
++        target.mkdir(parents=True, exist_ok=True)
++      directory = target
++      paths.add(directory)
++      if directory.is_dir():
++        monitor = Gio.File.new_for_path(str(directory)).monitor_directory(flags, None)
++        monitor.connect("changed", changed)
++        monitors.append(monitor)
++    except (OSError, RuntimeError, ValueError, GLib.Error):
++      directory = None
++    for path in paths:
++      watch_path(path)
++
++  def publish():
++    nonlocal pending, rebind
++    pending = 0
++    if rebind:
++      rebind = False
++      bind()
++    model = snapshot(directory, launchers) if directory else {"directory": "", "items": []}
++    print(json.dumps(model), flush=True)
++    return GLib.SOURCE_REMOVE
++
++  def apps_changed(_monitor):
++    nonlocal launchers
++    launchers = Launchers()
++    changed()
++
++  apps = Gio.AppInfoMonitor.get()
++  apps.connect("changed", apps_changed)
++  publish()
++  GLib.MainLoop().run()
++
++
++def open_item(path):
++  mode = path.stat().st_mode
++  if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
++    raise ValueError("This item is not a file or directory.")
++  if stat.S_ISREG(mode) and path.suffix.casefold() == ".desktop":
++    app = Launchers().find(path)
++    if not app:
++      raise ValueError("This launcher does not match an installed application.")
++    # Launch the registered application, never the copy from the desktop.
++    app.launch([], None)
++  else:
++    Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
++
++
++def reveal_item(path):
++  path.lstat()
++  bus = Gio.bus_get_sync(Gio.BusType.SESSION)
++  bus.call_sync("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
++                "org.freedesktop.FileManager1", "ShowItems",
++                GLib.Variant("(ass)", ([path.as_uri()], "")), None,
++                Gio.DBusCallFlags.NONE, -1, None)
++
++
++def rename_item(path, name):
++  basename(name)
++  path.lstat()
++  if path.suffix.casefold() == ".desktop" and not path.is_dir() and not name.casefold().endswith(".desktop"):
++    name += ".desktop"
++  if name != path.name:
++    # GNU mv uses a same-filesystem, no-replace rename, also for directories.
++    subprocess.run(["mv", "-T", "--no-copy", "--update=none-fail", "--",
++                    path, path.with_name(name)], check=True)
++  print(json.dumps(name))
++
++
++def transfer_source(uri):
++  parts = GLib.Uri.parse(uri, GLib.UriFlags.NONE)
++  path, host = GLib.filename_from_uri(uri)
++  if (host and host.lower() != "localhost") or parts.get_query() is not None or parts.get_fragment() is not None:
++    raise ValueError("Drop a local file or folder.")
++  source = Path(path)
++  return source.parent.resolve(strict=True) / basename(source.name)
++
++
++def file_stamp(path):
++  info = path.lstat()
++  return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
++
++
++def tree_stamps(source, source_mount):
++  entries = {}
++  pending = [source]
++  while pending:
++    path = pending.pop()
++    stamp = file_stamp(path)
++    entries[path] = stamp
++    if stat.S_ISDIR(stamp[2]):
++      if mount_id(path) != source_mount:
++        raise ValueError(f"{path} is a mount point. Move its contents separately.")
++      pending.extend(path.iterdir())
++  return entries
++
++
++def mount_id(directory):
++  # Bind mounts can have the same device number but reject a rename between them.
++  fd = os.open(directory, os.O_PATH | os.O_DIRECTORY)
++  try:
++    with open(f"/proc/self/fdinfo/{fd}") as info:
++      for line in info:
++        if line.startswith("mnt_id:"):
++          return int(line.split()[1])
++  finally:
++    os.close(fd)
++  raise OSError(f"Cannot identify the mount for {directory}.")
++
++
++def transfer_one(source, destination, action):
++  publish = ["mv", "-T", "--no-copy", "--update=none-fail", "--"]
++  entries = None
++  if action == "move":
++    source_mount = mount_id(source.parent)
++    if source_mount == mount_id(destination.parent):
++      subprocess.run([*publish, source, destination], check=True)
++      return
++    entries = tree_stamps(source, source_mount)
++  # A cross-volume move has a copy phase. Keep the source in place until the
++  # complete copy has a name at the destination, even if the volume fills up.
++  with tempfile.TemporaryDirectory(prefix=".omarchy-drop-", dir=destination.parent) as temp:
++    staged = Path(temp) / source.name
++    subprocess.run(["cp", "-aT", "--", source, staged], check=True)
++    if entries is not None and tree_stamps(source, source_mount) != entries:
++      raise ValueError(f"{source.name} changed during the transfer. Try again.")
++    subprocess.run([*publish, staged, destination], check=True)
++
++  if entries is not None:
++    # Remove only the entries that made up this copy, from the leaves upwards.
++    # New files keep their source directory nonempty, and rmdir preserves it.
++    for path, stamp in reversed(entries.items()):
++      now = file_stamp(path)
++      if stat.S_ISDIR(stamp[2]) and now[:3] == stamp[:3]:
++        path.rmdir()
++      # Removing another hard link in this transfer changes the inode ctime.
++      elif now[:5] == stamp[:5]:
++        path.unlink()
++      else:
++        raise ValueError(f"{path} changed. Its copy is in {destination}.")
++
++
++def transfer_files(directory, folder, action, uris):
++  if action not in ("copy", "move") or not uris:
++    raise ValueError("Select files to copy or move.")
++  target = (directory / basename(folder)).resolve(strict=True) if folder else directory
++  if not target.is_dir():
++    raise ValueError("Drop the files on a folder.")
++
++  # Check the whole selection before moving its first item. Preserve links,
++  # including dangling links, as a file manager does.
++  sources = dict.fromkeys(transfer_source(uri) for uri in uris)
++  folders = set()
++  jobs = {}
++  for source in sources:
++    mode = source.lstat().st_mode
++    if stat.S_ISDIR(mode):
++      if target.is_relative_to(source):
++        raise ValueError(f"Cannot put {source.name} inside itself.")
++      folders.add(source)
++    elif not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
++      raise ValueError(f"Cannot transfer {source.name}.")
++    destination = target / source.name
++    if source == destination and action == "move":
++      continue
++    if destination in jobs or os.path.lexists(destination):
++      raise FileExistsError(f"{source.name} already exists in the destination.")
++    jobs[destination] = source
++
++  if any(folders.intersection(source.parents) for source in sources):
++    raise ValueError("The selection contains a folder and one of its contents.")
++  for count, (destination, source) in enumerate(jobs.items()):
++    try:
++      transfer_one(source, destination, action)
++    except (OSError, ValueError, subprocess.CalledProcessError) as error:
++      raise ValueError(f"Could not {action} {source.name}. Completed {count} of {len(jobs)} items: {error}") from error
++
++
++def pin_app(directory, ident):
++  basename(ident)
++  if not ident.endswith(".desktop"):
++    ident += ".desktop"
++  app = next((app for app in Gio.AppInfo.get_all() if isinstance(app, GioUnix.DesktopAppInfo)
++              and app.get_id() == ident and app.get_filename()), None)
++  if not app:
++    raise ValueError("Select an installed application.")
++  source = Path(app.get_filename())
++  source_info = source.stat()
++  data = launcher_bytes(source.resolve(strict=True))
++
++  def matches(candidate):
++    try:
++      info = candidate.stat()
++    except OSError:
++      return False
++    if not stat.S_ISREG(info.st_mode):
++      return False
++    return os.path.samestat(info, source_info) or (
++      data is not None and info.st_size == len(data) and launcher_bytes(candidate) == data)
++
++  target = directory / ident
++  # A previous pin can have a display name or a name chosen by the user.
++  if not os.path.lexists(target) and any(
++      not entry.name.startswith(".") and entry.suffix.casefold() == ".desktop" and matches(entry)
++      for entry in directory.iterdir()):
++    return
++  try:
++    target.symlink_to(source)
++  except FileExistsError:
++    if not matches(target):
++      raise ValueError(f"{ident} already exists on the desktop.") from None
++
++
++def main(args):
++  if args == ["watch"]:
++    watch()
++    return
++  directory = desktop_directory(requested_directory())
++  if args and args[0] in ("open", "rename", "reveal", "transfer"):
++    # The visible item belongs to the last snapshot, even during an XDG change.
++    if len(args) < 2 or args[1] != str(directory):
++      raise ValueError("The desktop directory changed. Select the item again.")
++  else:
++    directory.mkdir(parents=True, exist_ok=True)
++  match args:
++    case ["list"]:
++      print(json.dumps(snapshot(directory, Launchers())))
++    case ["open", _, name]:
++      open_item(directory / basename(name))
++    case ["reveal", _, name]:
++      reveal_item(directory / basename(name))
++    case ["rename", _, name, new_name]:
++      rename_item(directory / basename(name), new_name)
++    case ["transfer", _, folder, action, *uris]:
++      transfer_files(directory, folder, action, uris)
++    case ["pin", ident]:
++      pin_app(directory, ident)
++    case _:
++      raise ValueError("Use list, watch, open DIR NAME, reveal DIR NAME, rename DIR NAME NEW_NAME, "
++                       "transfer DIR FOLDER ACTION URI..., or pin DESKTOP_ID.")
++
++
++if __name__ == "__main__":
++  try:
++    main(sys.argv[1:])
++  except (ValueError, OSError, RuntimeError, GLib.Error, subprocess.CalledProcessError) as error:
++    sys.exit(str(error))
+diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/manifest.json b/usr/share/omarchy/shell/plugins/anser-desktop-icons/manifest.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..889c095aab516f180377c4b14bf6df14b22aac4e
+--- /dev/null
++++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/manifest.json
+@@ -0,0 +1,14 @@
++{
++  "schemaVersion": 1,
++  "id": "omarchy.desktop-icons",
++  "name": "Desktop Icons",
++  "version": "1.0.0",
++  "author": "Omarchy",
++  "description": "Files and application shortcuts on floating workspaces",
++  "kinds": [
++    "service"
++  ],
++  "entryPoints": {
++    "service": "DesktopIcons.qml"
++  }
++}
+diff --git a/usr/share/omarchy/shell/plugins/background/Background.qml b/usr/share/omarchy/shell/plugins/background/Background.qml
+index 02126e34402e23cf3e225f587f4c587707e9a1fa..bb6bba78ee9b8fb80d0229616cb1fc2ed9f2e756 100644
+--- a/usr/share/omarchy/shell/plugins/background/Background.qml
++++ b/usr/share/omarchy/shell/plugins/background/Background.qml
+@@ -522,4 +522,14 @@ Item {
+         anchors.fill: parent
+         acceptedButtons: Qt.LeftButton | Qt.RightButton
++        DropArea {
++          id: wallpaperDrop
++          anchors.fill: parent
++          keys: ["text/uri-list"]
++          readonly property var icons: root.shell && typeof root.shell.firstPartyServiceFor === "function"
++              ? root.shell.firstPartyServiceFor("omarchy.desktop-icons") : null
++          enabled: !!icons && typeof icons.acceptDesktopDrop === "function" && icons.outputs.some(screen => screen.name === panel.screen.name)
++          onEntered: drag => icons.acceptDesktopDrop(drag)
++          onDropped: drop => icons.desktopDrop(panel.screen.name, "", wallpaperDrop.mapToGlobal(drop.x, drop.y), drop)
++        }
+         onDoubleClicked: function(mouse) {
+           if (mouse.button === Qt.RightButton) root.openThemeSwitcher()
+diff --git a/usr/share/omarchy/shell/plugins/dock/DockWindow.qml b/usr/share/omarchy/shell/plugins/dock/DockWindow.qml
+index 855f82c044e10d809db2e7d0ec35a44e0cc0b9db..9a33e00f03da18c655331a5639df9697cb60ce0c 100644
+--- a/usr/share/omarchy/shell/plugins/dock/DockWindow.qml
++++ b/usr/share/omarchy/shell/plugins/dock/DockWindow.qml
+@@ -579,4 +579,12 @@ PanelWindow {
+       }
+
++      MenuRow {
++        visible: menu.hasEntry && !!window.dock.shell && !!window.dock.shell.pluginRegistry && window.dock.shell.pluginRegistry.isEnabled("omarchy.desktop-icons")
++        text: Commons.I18n.t("desktopIcons.pin")
++        onTriggered: {
++          Util.execArgv(["omarchy-desktop-icons-anser", "pin", window.dock.entryFor(menu.item).id])
++        }
++      }
++
+       MenuRow {
+         visible: menu.hasEntry

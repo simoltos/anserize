@@ -19,6 +19,7 @@ static const char usage[] = "Usage: anser {diff|apply|check} [FILE.asr]\n"
 static bool live_key(const char *name)
 {
     return addon_profile(name) || !strcmp(name, "apps.firefox.addons") ||
+           !strncmp(name, "desktop.icons.", 14) ||
            (!strncmp(name, "agents.", 7) &&
             (ends_with(name, ".show_in_panel") || ends_with(name, ".install") || ends_with(name, ".default"))) ||
            !strcmp(name, "apps.foot.enable") || !strcmp(name, "packages.extra") ||
@@ -42,11 +43,13 @@ static bool show_changes(json_object *previous, json_object *next)
     json_object_object_foreach(base, key, original) {
         json_object *before = get(get(previous, key), "value");
         json_object *after = get(get(next, key), "value");
-        if (!before) before = original;
-        if (!after) after = original;
+        if (strncmp(key, "desktop.icons.", 14)) {
+            if (!before) before = original;
+            if (!after) after = original;
+        }
         if (!json_object_equal(before, after)) {
-            printf("%s: %s -> %s%s\n", key, json_object_to_json_string(before),
-                   json_object_to_json_string(after),
+            printf("%s: %s -> %s%s\n", key, before ? json_object_to_json_string(before) : "inherited",
+                   after ? json_object_to_json_string(after) : "inherited",
                    previous && !live_key(key) ? " (image preparation only)" : "");
             if (previous && !live_key(key))
                 supported = false;
