@@ -1,5 +1,5 @@
 Omarchy desktop icons for Omarchy 4.5.0 x86_64.
-Source: https://github.com/simoltos/omarchy/commit/d13737b4a825932fb0c339e17bfd12241515eae3
+Source: https://github.com/simoltos/omarchy/commit/9ab23abbcf73eeed7a0577651c610588420548dd
 The backport uses separate file names to allow a later distribution package to take ownership.
 
 Copyright (c) David Heinemeier Hansson
@@ -274,10 +274,10 @@ index 0000000000000000000000000000000000000000..6eeb13fcb0e5304d66a1fae660d453da
 +}
 diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopGrid.js b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopGrid.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..4a9736fc9dfe78d38f59c91c270a6fe1b53ded16
+index 0000000000000000000000000000000000000000..c208438866745a06e0212919a1b83f485e4e2402
 --- /dev/null
 +++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopGrid.js
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,60 @@
 +// Cells fill down each column. Reserve the user's saved cells before
 +// placing the remaining files, including after an output changes size.
 +function slots(items, saved, output, columns, rows) {
@@ -309,15 +309,45 @@ index 0000000000000000000000000000000000000000..4a9736fc9dfe78d38f59c91c270a6fe1
 +  return { name, output, page: Math.floor(slot / (columns * rows)),
 +           column: Math.floor(slot / rows) % columns, row: slot % rows }
 +}
++
++function placeDrop(items, saved, output, grid, names) {
++  // The directory watcher can see new items before the transfer command exits.
++  const incoming = new Set(names)
++  const existing = items.filter(item => !incoming.has(item.name))
++  const count = existing.length + names.length
++  const { columns, fullRows, pagedRows } = grid
++  const rows = count > columns * fullRows ? pagedRows : fullRows
++  const capacity = columns * rows
++  const pages = Math.ceil(count / capacity)
++  const occupied = slots(existing, grid.before.concat(saved), output, columns, rows)
++  const positions = existing.map((item, i) => position(item.name, output, occupied[i], columns, rows))
++  const used = new Set(occupied)
++  const free = []
++  for (let slot = 0; slot < pages * capacity; slot++) {
++    if (used.has(slot)) continue
++    const cell = slot % capacity
++    const x = Math.floor(cell / rows) * grid.stepX - grid.x
++    const y = cell % rows * grid.stepY - grid.y
++    free.push({ slot, distance: x * x + y * y, page: Math.floor(slot / capacity) })
++  }
++  // Fill the current page first. A full page spills onto the nearest page
++  // with space, preferring the next page when both are equally close.
++  free.sort((a, b) => Math.abs(a.page - grid.page) - Math.abs(b.page - grid.page)
++    || b.page - a.page || a.distance - b.distance || a.slot - b.slot)
++  for (let i = 0; i < names.length; i++)
++    positions.push(position(names[i], output, free[i].slot, columns, rows))
++  return positions
++}
 diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopIcons.qml b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopIcons.qml
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b1b71ad21e48e66d2f05feca6d880822cc840ff
+index 0000000000000000000000000000000000000000..e21fdb0b9dbd69333bb7a799b287d215c2fe2e34
 --- /dev/null
 +++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopIcons.qml
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,168 @@
 +import QtQuick
 +import Quickshell
 +import Quickshell.Io
++import "DesktopGrid.js" as Grid
 +
 +Item {
 +  id: root
@@ -371,9 +401,19 @@ index 0000000000000000000000000000000000000000..2b1b71ad21e48e66d2f05feca6d88082
 +    property string origin: ""
 +    property string sourceDirectory: ""
 +    property string renameFrom: ""
++    property var dropGrid: null
 +    stdout: StdioCollector { id: result }
 +    stderr: StdioCollector { id: errors }
 +    onExited: code => {
++      if (dropGrid && result.text.trim()) {
++        const names = result.text.trim().split("\n").map(line => JSON.parse(line))
++        const items = sourceDirectory === root.directory ? root.items : dropGrid.before
++        const saved = root.positions.filter(p => p.directory === sourceDirectory && p.output === origin)
++        const placed = Grid.placeDrop(items, saved, origin, dropGrid, names)
++        const retained = root.positions.filter(p => p.directory !== sourceDirectory || p.output !== origin)
++        root.savePositions(retained.concat(placed.map(p => Object.assign({directory: sourceDirectory}, p))))
++      }
++      dropGrid = null
 +      if (code !== 0) {
 +        if (root.directory === sourceDirectory) root.failed(origin, errors.text.trim())
 +      } else if (renameFrom !== "") {
@@ -432,6 +472,7 @@ index 0000000000000000000000000000000000000000..2b1b71ad21e48e66d2f05feca6d88082
 +    action.origin = output
 +    action.sourceDirectory = request.directory
 +    action.renameFrom = ""
++    action.dropGrid = request.grid || null
 +    action.command = helper.concat(["transfer", request.directory, request.target, operation], request.urls)
 +    action.running = true
 +  }
@@ -546,10 +587,10 @@ index 0000000000000000000000000000000000000000..15d37be9ac8709651585fbdbcca345d2
 +}
 diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopSurface.qml b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopSurface.qml
 new file mode 100644
-index 0000000000000000000000000000000000000000..44051f61cb35057a43439d0da7619a0c1b058121
+index 0000000000000000000000000000000000000000..3bc06e7fd0c404a6a753853b2931623c17e9efb3
 --- /dev/null
 +++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/DesktopSurface.qml
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,456 @@
 +import QtQuick
 +import Quickshell
 +import Quickshell.Wayland
@@ -572,7 +613,8 @@ index 0000000000000000000000000000000000000000..44051f61cb35057a43439d0da7619a0c
 +  readonly property int columns: Math.max(1, Math.floor((width - 2 * margin + gap) / (tileW + gap)))
 +  readonly property int fullRows: Math.max(1, Math.floor((height - 2 * margin + gap) / (tileH + gap)))
 +  readonly property bool needsPager: desktop.items.length > columns * fullRows
-+  readonly property int rows: needsPager ? Math.max(1, Math.floor((height - 2 * margin - pager.height) / (tileH + gap))) : fullRows
++  readonly property int pagedRows: Math.max(1, Math.floor((height - 2 * margin - pager.height) / (tileH + gap)))
++  readonly property int rows: needsPager ? pagedRows : fullRows
 +  readonly property var slots: Grid.slots(desktop.items, desktop.directoryPositions, output, columns, rows)
 +  readonly property int pages: Math.max(1, Math.ceil(slots.length / (columns * rows)))
 +
@@ -746,9 +788,17 @@ index 0000000000000000000000000000000000000000..44051f61cb35057a43439d0da7619a0c
 +    function onChooseTransfer(screenName, request, position) {
 +      if (win.output !== screenName) return
 +      win.choose("")
++      const point = keys.mapFromGlobal(position.x, position.y)
++      if (!request.target) {
++        request.grid = {
++          columns: win.columns, fullRows: win.fullRows, pagedRows: win.pagedRows, page: win.page,
++          stepX: win.tileW + win.gap, stepY: win.tileH + win.gap,
++          x: point.x - win.margin - win.tileW / 2, y: point.y - win.margin - win.tileH / 2,
++          before: win.desktop.items.map((item, i) => Grid.position(item.name, win.output, win.slots[i], win.columns, win.rows))
++        }
++      }
 +      win.pendingDrop = request
 +      win.menuIndex = 0
-+      const point = keys.mapFromGlobal(position.x, position.y)
 +      win.positionMenu(point.x, point.y)
 +      keys.forceActiveFocus()
 +    }
@@ -999,10 +1049,10 @@ index 0000000000000000000000000000000000000000..44051f61cb35057a43439d0da7619a0c
 +}
 diff --git a/usr/share/omarchy/shell/plugins/anser-desktop-icons/files.py b/usr/share/omarchy/shell/plugins/anser-desktop-icons/files.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd5f09c0aaf239eadcc6e22d9a14cddcf3cea3c4
+index 0000000000000000000000000000000000000000..04079841eee06f6f166335d01aff079dbba4127d
 --- /dev/null
 +++ b/usr/share/omarchy/shell/plugins/anser-desktop-icons/files.py
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,429 @@
 +"""Files on the Omarchy desktop. Run all operations as the desktop user."""
 +
 +import errno
@@ -1358,6 +1408,9 @@ index 0000000000000000000000000000000000000000..cd5f09c0aaf239eadcc6e22d9a14cddc
 +      transfer_one(source, destination, action)
 +    except (OSError, ValueError, subprocess.CalledProcessError) as error:
 +      raise ValueError(f"Could not {action} {source.name}. Completed {count} of {len(jobs)} items: {error}") from error
++    # Report each visible desktop item separately, even if a later transfer fails.
++    if not folder and not destination.name.startswith(".") and (destination.is_file() or destination.is_dir()):
++      print(json.dumps(destination.name), flush=True)
 +
 +
 +def pin_app(directory, ident):
