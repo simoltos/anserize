@@ -212,15 +212,15 @@ class DesktopIconsProfile(unittest.TestCase):
         for size in (32, 40, 56):
             path = self.home.parent / "valid.asr"
             path.write_text(f"desktop.icons {{ enable = true; size = {size}; spacing = 4; }}")
-            result = subprocess.run([ROOT / "anser", "check", path], capture_output=True, text=True)
+            result = subprocess.run([ROOT / "anser", "check", "--user", path], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         for setting in ('size = 33', 'spacing = 5', 'size = "40"', 'enable = 1'):
             path.write_text("desktop.icons." + setting + ";")
-            result = subprocess.run([ROOT / "anser", "check", path], capture_output=True, text=True)
+            result = subprocess.run([ROOT / "anser", "check", "--user", path], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("desktop.icons.", result.stderr)
         path.write_text("desktop.icons.spacing = 16;")
-        subprocess.run([ROOT / "anser", "check", path], capture_output=True, check=True)
+        subprocess.run([ROOT / "anser", "check", "--user", path], capture_output=True, check=True)
 
 
 if __name__ == "__main__":

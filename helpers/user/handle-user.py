@@ -1,0 +1,195 @@
+#!/usr/bin/python3 -BE
+"""Apply preferences with the permissions of the account that owns them."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import firefox_addons
+import firefox_assets
+import manage
+from defaults import set_defaults
+
+
+SIZE = re.compile(r"(?m)^[ \t]*font-size[ \t]*=[^\n]*$")
+NOICE = 'return { { "folke/noice.nvim", opts = { cmdline = { view = "cmdline" } } } }\n'
+START = "-- Anser touchpad gesture\n"
+END = "-- End Anser touchpad gesture\n"
+SETTINGS = "-- Anser touchpad settings\n"
+END_SETTINGS = "-- End Anser touchpad settings\n"
+GESTURE = """local anser_gesture = hl.gesture
+hl.gesture = function(spec)
+  if type(spec) == "table" and spec.fingers == 3 and spec.direction == "horizontal"
+      and (not spec.mods or spec.mods == "") and (not spec.scale or spec.scale == 1) then
+    return
+  end
+  return anser_gesture(spec)
+end
+"""
+
+
+def setting(path, text, apply):
+    old = path.read_text() if path.is_file() else None
+    if old == text:
+        return False
+    print(f"{'Set' if apply else 'Would set'} {path}", flush=True)
+    if apply:
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
+            manage.write(path.resolve(), text)
+    return True
+
+
+def hyprland_text(original, plan):
+    for start, end in ((START, END), (SETTINGS, END_SETTINGS)):
+        if start in original or end in original:
+            head, marker, tail = original.partition(start)
+            _, close, rest = tail.partition(end)
+            if not marker or not close or start in rest or end in rest:
+                raise ValueError(f"Invalid managed Hyprland section {start.strip()}.")
+            original = head + rest
+    natural = str(plan["natural_scroll"]).lower()
+    dynamic = str(plan["dynamic_workspaces"]).lower()
+    settings = ("hl.gesture = anser_gesture\n"
+                f"hl.config({{ input = {{ touchpad = {{ natural_scroll = {natural} }} }}, "
+                f"gestures = {{ workspace_swipe_create_new = {dynamic} }} }})\n")
+    if plan["workspace_swipe"]:
+        settings += 'hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })\n'
+    return START + GESTURE + END + original.rstrip("\n") + "\n" + SETTINGS + settings + END_SETTINGS
+
+
+def hyprland_config(path, plan, apply):
+    if not path.is_file() and not plan.get("explicit"):
+        return False
+    source = path if path.is_file() else manage.UPSTREAM / "config/hypr/hyprland.lua"
+    original = source.read_text()
+    text = hyprland_text(original, plan)
+    if not apply or (path.is_file() and text == original):
+        return setting(path, text, apply)
+    # Validate our Lua without loading session-only Omarchy callbacks in the verifier.
+    with tempfile.TemporaryDirectory(prefix="anser-hypr-") as runtime:
+        candidate = Path(runtime) / "settings.lua"
+        candidate.write_text(hyprland_text("", plan))
+        env = dict(os.environ, XDG_RUNTIME_DIR=runtime)
+        check = subprocess.run(["Hyprland", "--verify-config", "-c", candidate],
+                               env=env, capture_output=True,
+                               text=True, timeout=20)
+        if check.returncode:
+            raise ValueError(check.stdout.strip() or check.stderr.strip())
+    return setting(path, text, apply)
+
+
+def reload_hyprland():
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    if not any(path.is_socket() for path in (runtime / "hypr").glob("*/.socket.sock")):
+        print("Hyprland will read the settings at the next login.", flush=True)
+        return
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+    result = subprocess.run(["hyprctl", "-j", "instances"], text=True, env=env, capture_output=True, timeout=5)
+    sessions = json.loads(result.stdout or "[]") if result.returncode == 0 else []
+    if not sessions:
+        print("Hyprland will read the settings at the next login.", flush=True)
+    for session in sessions:
+        signature = session["instance"]
+        command = ["hyprctl", "-i", signature]
+        subprocess.run([*command, "reload"], check=True, env=env, timeout=5, stdout=subprocess.DEVNULL)
+        errors = subprocess.check_output([*command, "configerrors"], text=True, env=env, timeout=5).strip()
+        if errors:
+            raise ValueError(errors)
+        print(f"Reloaded Hyprland on {session['wl_socket']}.", flush=True)
+
+
+def apply_preferences(plan, home, apply):
+    config = home / ".config"
+    points = plan["ghostty"]["font_size_pt"]
+    target_folder = config / "ghostty"
+    target = target_folder / "config.ghostty"
+    if not target.is_file():
+        target = target_folder / "config"
+    if target.is_file() or plan["ghostty"].get("explicit"):
+        template = target if target.is_file() else manage.UPSTREAM / "config/ghostty/config"
+        text = template.read_text()
+        new, count = SIZE.subn(f"font-size = {points}", text)
+        setting(target, new if count else text.rstrip("\n") + f"\nfont-size = {points}\n", apply)
+
+    cmdline = config / "nvim/lua/plugins/anserize-cmdline.lua"
+    setting(cmdline, NOICE if plan["editor"]["cmdline"] == "bottom" else None, apply)
+    layout_file = home / ".local/state/omarchy/workspace-layouts/default.lua"
+    layout = plan.get("workspace", {}).get("default")
+    layout_changed = setting(layout_file, f'o.workspace_mode({{ default = "{layout}" }})\n' if layout else None, apply)
+    hypr_file = config / "hypr/hyprland.lua"
+    previous_hypr = hypr_file.read_text() if hypr_file.is_file() else None
+    changed = hyprland_config(hypr_file, plan["hyprland"], apply)
+    if apply and (layout_changed or changed):
+        try:
+            reload_hyprland()
+        except (ValueError, subprocess.SubprocessError):
+            if changed:
+                setting(hypr_file, previous_hypr, True)
+                reload_hyprland()
+            raise
+
+    shell_config = config / "omarchy/shell.json"
+    stock_shell = manage.UPSTREAM / "config/omarchy/shell.json"
+    if shell_config.is_file() or stock_shell.is_file():
+        manage.dock_defaults(shell_config, {"remove": [], "pins": plan["dock"]["pins"]}, stock_shell,
+                             writer=lambda path, value: setting(path, value, apply))
+        manage.desktop_icons.reconcile_user(plan.get("desktop_icons", {}), home, apply, manage.write,
+                                            declarative=True)
+    set_defaults({"menu": plan["menu"], "starship": plan["starship"],
+                  "dictation": plan.get("dictation", {})}, config, manage.UPSTREAM, manage.ASSETS,
+                 writer=lambda path, value: setting(path, value, apply))
+    manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write, declarative=True)
+
+    browser = plan["browser"]
+    if shutil.which("firefox"):
+        assets = firefox_assets.resolve(browser, apply, home=home)
+        if apply and assets:
+            firefox_assets.install_hosts(assets, home=home)
+        browser["addon_files"] = assets
+        firefox_addons.reconcile(browser, apply)
+    elif browser.get("addons") or browser.get("profiles"):
+        print("Firefox preferences are ready to apply when Firefox is available.", flush=True)
+
+
+def main():
+    if os.geteuid() == 0:
+        raise ValueError("Run the user profile command as its owner.")
+    home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    action = sys.argv[1]
+    if action == "seed":
+        path = home / ".config/anser/user.profile.asr"
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            with path.open("x") as stream:
+                stream.write(sys.stdin.read())
+        except FileExistsError:
+            pass
+        return
+    plan = json.load(sys.stdin)
+    if action == "diff":
+        apply_preferences(plan, home, False)
+    elif action == "apply":
+        state = home / ".local/state/anser"
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Use a separate lock file from the Firefox and icon helpers.
+        with (state / "user-profile.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            apply_preferences(plan, home, True)
+    else:
+        raise ValueError(f"Unknown user profile operation {action}.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"User profile: {error}")

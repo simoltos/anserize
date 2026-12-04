@@ -76,6 +76,10 @@ static const struct setting settings[] = {
     {"apps.starship.compact", "false", NULL},
     {"apps.voxtype.choose_model", "false", NULL},
     {"desktop.workspace", "\"dwindle\"", "dwindle scrolling floating"},
+    {"desktop.touchpad.natural_scroll", "false", NULL},
+    {"desktop.touchpad.workspace_swipe", "false", NULL},
+    {"desktop.workspaces.dynamic", "true", NULL},
+    {"desktop.icons.provider", "false", NULL},
     {"desktop.icons.enable", "false", NULL},
     {"desktop.icons.size", "40", "32 40 56"},
     {"desktop.icons.spacing", "8", "4 8 16"},
@@ -326,6 +330,84 @@ static void require_app(json_object *all, json_object *base, json_object *overri
         fatal("%s:%d: %s requires apps.%s.enable = true.", file, line, option, app);
 }
 
+bool personal_option(const char *key)
+{
+    const char *const exact[] = {
+        "apps.ghostty.font_size_pt", "apps.neovim.cmdline", "apps.firefox.addons", "apps.starship.compact",
+        "desktop.workspace", "desktop.touchpad.natural_scroll", "desktop.touchpad.workspace_swipe",
+        "desktop.workspaces.dynamic", "desktop.icons.enable", "desktop.icons.size", "desktop.icons.spacing",
+        "dock.pins", "menu.terminals", "menu.browsers", "menu.dictation", "dictation.default",
+    };
+    for (size_t i = 0; i < LENGTH(exact); i++)
+        if (!strcmp(key, exact[i]))
+            return true;
+    return addon_profile(key) ||
+           (!strncmp(key, "agents.", 7) && (ends_with(key, ".default") || ends_with(key, ".install")));
+}
+
+void check_scope(json_object *options, const char *source, bool user)
+{
+    json_object *base = defaults();
+    json_object_object_foreach(options, key, entry) {
+        int line = json_object_get_int(get(entry, "line"));
+        if (!get(base, key) && !addon_profile(key))
+            fatal("%s:%d: Unknown option %s.", source, line, key);
+        if (personal_option(key) != user)
+            fatal("%s:%d: %s belongs in %s.profile.asr.", source, line, key, user ? "root" : "user");
+    }
+    json_object_put(base);
+}
+
+json_object *user_plan(json_object *options, const char *source)
+{
+    check_scope(options, source, true);
+    json_object *plan = json_object_new_object();
+    json_object *all = defaults(), *base = defaults();
+    json_object_object_foreach(options, key, entry) {
+        const char *name = addon_profile(key);
+        json_object *value = get(entry, "value");
+        int line = json_object_get_int(get(entry, "line"));
+        if (name)
+            json_object_object_add(base, key, json_object_new_array());
+        validate_value(source, line, key, value, get(base, key));
+        if (name || !strcmp(key, "apps.firefox.addons")) {
+            validate_addons(value, source, line);
+            if (name)
+                json_object_object_add(section(section(plan, "browser"), "profiles"),
+                                       name, json_object_get(value));
+        }
+        json_object_object_add(all, key, json_object_get(value));
+    }
+    assign(plan, "ghostty", "font_size_pt", get(all, "apps.ghostty.font_size_pt"));
+    if (get(options, "apps.ghostty.font_size_pt"))
+        assign_bool(plan, "ghostty", "explicit");
+    assign(plan, "editor", "cmdline", get(all, "apps.neovim.cmdline"));
+    copy_change(plan, all, base, "desktop.workspace", "workspace", "default");
+    assign(plan, "hyprland", "natural_scroll", get(all, "desktop.touchpad.natural_scroll"));
+    assign(plan, "hyprland", "workspace_swipe", get(all, "desktop.touchpad.workspace_swipe"));
+    assign(plan, "hyprland", "dynamic_workspaces", get(all, "desktop.workspaces.dynamic"));
+    if (get(options, "desktop.touchpad.natural_scroll") || get(options, "desktop.touchpad.workspace_swipe") ||
+        get(options, "desktop.workspaces.dynamic"))
+        assign_bool(plan, "hyprland", "explicit");
+    assign(plan, "browser", "addons", get(all, "apps.firefox.addons"));
+    assign(plan, "dock", "pins", get(all, "dock.pins"));
+    assign(plan, "menu", "terminals", get(all, "menu.terminals"));
+    assign(plan, "menu", "browsers", get(all, "menu.browsers"));
+    assign(plan, "menu", "dictation", get(all, "menu.dictation"));
+    assign(plan, "starship", "compact", get(all, "apps.starship.compact"));
+    copy_change(plan, all, base, "dictation.default", "dictation", "default");
+    const char *const icon_options[] = {"enable", "size", "spacing"};
+    for (size_t i = 0; i < LENGTH(icon_options); i++) {
+        const char *name = strf("desktop.icons.%s", icon_options[i]);
+        if (get(options, name))
+            assign(plan, "desktop_icons", icon_options[i], get(all, name));
+    }
+    agent_plan(plan, all, options, source);
+    json_object_put(all);
+    json_object_put(base);
+    return plan;
+}
+
 json_object *make_plan(json_object *overrides, const char *source)
 {
     json_object *base = defaults();
@@ -478,20 +560,8 @@ json_object *make_plan(json_object *overrides, const char *source)
     }
 
     // Forward only explicit preferences. Omission releases settings in existing user homes.
-    const char *const icon_options[] = {"enable", "size", "spacing"};
-    for (size_t i = 0; i < LENGTH(icon_options); i++) {
-        const char *name = strf("desktop.icons.%s", icon_options[i]);
-        if (get(overrides, name))
-            assign(plan, "desktop_icons", icon_options[i], get(all, name));
-    }
-    copy_change(plan, all, base, "desktop.workspace", "workspace", "default");
-    if (app_enabled(all, "ghostty"))
-        assign(plan, "ghostty", "font_size_pt", get(all, "apps.ghostty.font_size_pt"));
-    copy_change(plan, all, base, "apps.starship.compact", "starship", "compact");
-    copy_change(plan, all, base, "dock.pins", "dock", "pins");
-    copy_change(plan, all, base, "menu.terminals", "menu", "terminals");
-    copy_change(plan, all, base, "menu.browsers", "menu", "browsers");
-    copy_change(plan, all, base, "menu.dictation", "menu", "dictation");
+    if (json_object_get_boolean(get(all, "desktop.icons.provider")))
+        assign_bool(plan, "desktop_icons", "enable");
     copy_change(plan, all, base, "apps.voxtype.choose_model", "dictation", "choose_model");
     copy_change(plan, all, base, "agents.exclude", "agents", "exclude");
     copy_change(plan, all, base, "agents.login_feedback", "agents", "login_feedback");

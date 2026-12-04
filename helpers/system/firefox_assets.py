@@ -80,9 +80,12 @@ def store_release(directory, release, source):
     return path
 
 
-def amo(slug, apply):
+def amo(slug, apply, home):
     directory = LOCAL / "amo" / slug
     cached = saved_release(directory)
+    if home is not None and not cached:
+        directory = home / ".cache/anser/firefox-addons" / slug
+        cached = saved_release(directory)
     if cached:
         release, path = cached
         return check_xpi(path, release["id"])
@@ -116,13 +119,21 @@ def amo(slug, apply):
     return check_xpi(path, release["id"])
 
 
-def omafox_runtime():
-    if OMAFOX.is_dir():
-        return
-    cache = (MEDIA_CACHE / "firefox-addons") if MEDIA_CACHE.is_mount() else CACHE
+def omafox_path(home):
+    return OMAFOX if home is None or OMAFOX.is_dir() else home / ".local/share/anser" / OMAFOX.name
+
+
+def omafox_runtime(home):
+    runtime = omafox_path(home)
+    if runtime.is_dir():
+        return runtime
+    cache = home / ".cache/anser/firefox-addons" if home is not None else CACHE
+    if home is None and MEDIA_CACHE.is_mount():
+        cache = MEDIA_CACHE / "firefox-addons"
     cache.mkdir(parents=True, exist_ok=True)
+    runtime.parent.mkdir(parents=True, exist_ok=True)
     source = cache / (OMAFOX_HASH + ".tar.gz")
-    with tempfile.TemporaryDirectory(dir=OMAFOX.parent) as temp:
+    with tempfile.TemporaryDirectory(dir=runtime.parent) as temp:
         stage = Path(temp)
         if not source.is_file() or digest(source) != OMAFOX_HASH:
             download = stage / "source.tar.gz"
@@ -142,11 +153,12 @@ def omafox_runtime():
             (stage / name).chmod(0o755)
         (stage / "LICENSE").chmod(0o644)
         stage.chmod(0o755)
-        stage.rename(OMAFOX)
+        stage.rename(runtime)
+    return runtime
 
 
-def native_host(name, command, extension):
-    path = HOSTS / (name + ".json")
+def native_host(name, command, extension, hosts):
+    path = hosts / (name + ".json")
     if path.exists():
         manifest = json.loads(path.read_text())
         if extension in manifest.get("allowed_extensions", []) and os.access(manifest["path"], os.X_OK):
@@ -159,7 +171,7 @@ def native_host(name, command, extension):
     write(path, json.dumps(manifest, indent=2) + "\n", 0o644)
 
 
-def resolve(browser, apply):
+def resolve(browser, apply, home=None):
     refs = set(browser.get("addons", []))
     for names in browser.get("profiles", {}).values():
         refs.update(names)
@@ -172,16 +184,17 @@ def resolve(browser, apply):
                 raise ValueError(f"Missing {path}. Install the signed XPI with Anser.")
             assets[ref] = check_xpi(path, name + "@anser-linux", require_id=True)
         else:
-            assets[ref] = amo(name, apply)
+            assets[ref] = amo(name, apply, home)
             if ref == "amo:omafox" and assets[ref]["id"] not in (None, "@omafox"):
                 raise ValueError("The Omafox extension ID has changed.")
     return assets
 
 
-def install_hosts(assets):
+def install_hosts(assets, home=None):
+    hosts = HOSTS if home is None else home / ".mozilla/native-messaging-hosts"
     for ref in assets.keys() & NATIVE.keys():
         host, command = NATIVE[ref]
-        native_host(host, OMARCHY / "bin" / command, assets[ref]["id"])
+        native_host(host, OMARCHY / "bin" / command, assets[ref]["id"], hosts)
     if "amo:omafox" in assets:
-        omafox_runtime()
-        native_host("org.omarchy.omafox", OMAFOX / "omafox-native-host", "@omafox")
+        runtime = omafox_runtime(home)
+        native_host("org.omarchy.omafox", runtime / "omafox-native-host", "@omafox", hosts)

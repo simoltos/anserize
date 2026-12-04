@@ -18,6 +18,7 @@ if __package__:
     from .files import file_associations, file_defaults, file_manager, file_portal
     from .firefox_desktop import set_browser_routes
     from .neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
+    from .system_files import SystemFiles
 else:
     import desktop_icons
     import desktop_icons_backport
@@ -27,6 +28,7 @@ else:
     from files import file_associations, file_defaults, file_manager, file_portal
     from firefox_desktop import set_browser_routes
     from neovim import remove_omarchy_nvim, set_cmdline, set_stock_neovim
+    from system_files import SystemFiles
 
 LOCAL = Path("/usr/lib/anser")
 DATA = Path("/var/lib/anser")
@@ -37,6 +39,11 @@ RULES = DATA / "desktop.json"
 
 
 def write(path, data, mode=None):
+    if data is None:
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            return True
+        return False
     if isinstance(data, str):
         data = data.encode()
     if path.is_file():
@@ -78,8 +85,7 @@ def remove_entries(folder, ids):
     for name in ids:
         file = folder / name
         if file.is_file() or file.is_symlink():
-            file.unlink()
-            changed = True
+            changed |= write(file, None)
     return changed
 
 
@@ -103,7 +109,7 @@ def mime_defaults(path, policy):
     return write(path, "".join(lines))
 
 
-def dock_defaults(path, policy, fallback=None):
+def dock_defaults(path, policy, fallback=None, writer=None):
     source = path if path.is_file() else fallback
     if source is None or not source.is_file():
         return False
@@ -116,7 +122,7 @@ def dock_defaults(path, policy, fallback=None):
     if desired == pins:
         return False
     data["dock"]["pinned"] = desired
-    return write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return (writer or write)(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def user_rules(policy, home):
@@ -326,7 +332,22 @@ def update_helper_paths():
     return changed
 
 
-def system_rules(policy):
+def system_rules(policy, refreshed=False):
+    global write
+    writer = write
+    with SystemFiles(DATA / "system-files.json", writer, policy, refreshed) as files:
+        write = files.write
+        try:
+            changed = apply_system_rules(policy)
+        finally:
+            write = writer
+    if desktop_icons_backport.ensure(policy.get("desktop_icons", {}).get("enable", False)):
+        desktop_icons.mark_provider_change(write)
+        changed = True
+    return changed
+
+
+def apply_system_rules(policy):
     roles = policy.get("roles", {})
     changed = terminal_rules(policy)
     changed |= remove_entries(UPSTREAM / "applications", policy["remove"])
@@ -342,10 +363,10 @@ def system_rules(policy):
     changed |= file_associations(roles, write)
     changed |= dock_defaults(UPSTREAM / "config/omarchy/shell.json", policy)
     changed |= set_defaults(
-        policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, ASSETS
+        policy["defaults"], Path("/etc/skel/.config"), UPSTREAM, ASSETS, writer=write
     )
     editor = policy["defaults"].get("editor", {})
-    if editor.get("stock_neovim"):
+    if editor.get("stock_neovim") and Path("/mnt/anserize-input").is_mount():
         changed |= set_stock_neovim(LOCAL, write)
     changed |= set_cmdline(editor, write)
     if "editor" in roles and roles["editor"] is None:
@@ -430,9 +451,6 @@ def system_rules(policy):
         changed |= write(refresh, text)
     if policy.get("branding", {}).get("desktop"):
         changed |= set_branding(UPSTREAM, DATA, write)
-    if desktop_icons_backport.ensure(policy.get("desktop_icons", {}).get("enable", False)):
-        desktop_icons.mark_provider_change(write)
-        changed = True
     return changed
 
 
@@ -512,7 +530,7 @@ if __name__ == "__main__":
             sys.exit(0)
         rules = json.loads(RULES.read_text())
         if sys.argv[1:] == ["system"]:
-            system_rules(rules)
+            system_rules(rules, refreshed=True)
             if desktop_icons.GENERATION.is_file():
                 for account in desktop_users():
                     if Path(f"/run/user/{account.pw_uid}/hypr").is_dir():

@@ -30,6 +30,10 @@ bool package_name(const char *name);
 json_object *defaults(void);
 #define FIREFOX_PROFILES "apps.firefox.profiles"
 const char *addon_profile(const char *key);
+bool personal_option(const char *key);
+void check_scope(json_object *options, const char *source, bool user);
+json_object *user_plan(json_object *options, const char *source);
+json_object *split_profile(const char *source, const char *contents);
 json_object *make_plan(json_object *overrides, const char *source);
 void show_defaults(void);
 int package_command(int argc, char **argv);

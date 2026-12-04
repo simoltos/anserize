@@ -12,12 +12,12 @@ else:
     import agent_install
 
 
-def reconcile_user(policy, home, apply, write):
+def reconcile_user(policy, home, apply, write, declarative=False):
     state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "anser/default-agent.json"
-    if not (policy.get("install") or policy.get("default") or state.is_file()):
+    if not (declarative or policy.get("install") or policy.get("default") or state.is_file()):
         return
     if not apply:
-        user_settings(policy, home, state, False, write)
+        user_settings(policy, home, state, False, write, declarative)
         return
     if not os.geteuid():
         raise ValueError("Apply the agent settings as the desktop user.")
@@ -26,19 +26,30 @@ def reconcile_user(policy, home, apply, write):
     lock = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        user_settings(policy, home, state, True, write)
+        user_settings(policy, home, state, True, write, declarative)
     finally:
         os.close(lock)
 
 
-def user_settings(policy, home, state, apply, write):
+def user_settings(policy, home, state, apply, write, declarative):
     for name in policy.get("install", []):
         agent_install.ensure(home, name, apply)
     desired = policy.get("default")
-    if not desired and not state.is_file():
-        return
     path = home / ".config/omarchy/defaults/agent"
     current = path.read_text() if path.exists() else None
+    if declarative:
+        target = desired + "\n" if desired else None
+        if current != target:
+            print(f"{'Set' if apply else 'Would set'} default agent for {home.name}", flush=True)
+            if apply and target is None:
+                path.unlink(missing_ok=True)
+            elif apply:
+                write(path, target)
+        if apply:
+            state.unlink(missing_ok=True)
+        return
+    if not desired and not state.is_file():
+        return
     saved = json.loads(state.read_text()) if state.is_file() else None
     if desired:
         target = desired + "\n"

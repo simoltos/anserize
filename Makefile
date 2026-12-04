@@ -7,8 +7,10 @@ LDLIBS += $(shell pkg-config --libs json-c libalpm)
 objects = anser.o profile.o dictionary.o packages.o util.o
 system = helpers/system
 modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py agent_install.py neovim.py branding.py firefox_desktop.py)
-modules += $(system)/desktop_icons.py $(system)/desktop_icons_backport.py
-scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py install-packages.sh handle-system.py)
+modules += $(system)/desktop_icons.py $(system)/desktop_icons_backport.py $(system)/system_files.py
+scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py install-packages.sh handle-system.py migrate-profiles.py)
+scripts += helpers/user/handle-user.py
+profiles = root.profile.asr user.profile.asr
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 assets += $(system)/desktop-icons-4.5.patch
 archive = .local/cache/runtime.tar
@@ -33,15 +35,16 @@ install-runtime: anser
 	install -d "$(DESTDIR)/usr/lib/anser" "$(DESTDIR)/usr/share/anser/branding"
 	install -Cm644 $(modules) "$(DESTDIR)/usr/lib/anser/"
 	install -Cm755 $(scripts) "$(DESTDIR)/usr/lib/anser/"
-	install -Cm644 $(assets) root.profile.asr "$(DESTDIR)/usr/share/anser/"
+	install -Cm644 $(assets) $(profiles) "$(DESTDIR)/usr/share/anser/"
 	install -Cm644 logo.png logo.txt "$(DESTDIR)/usr/share/anser/branding/"
 	install -CDm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
 	if test -n "$(local_xpis)"; then install -Cm644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
 
 install update:
 	@if test -z "$(DESTDIR)" && test "$$(id -u)" -ne 0; then \
-		printf '%s\n' 'WARNING: system components require root privileges.' >&2; \
-		exit 0; \
+		printf '%s\n' 'WARNING: system components require root privileges. Updating the personal profile template.' >&2; \
+		install -CDm644 user.profile.asr "$${XDG_DATA_HOME:-$$HOME/.local/share}/anser/user.profile.asr"; \
+		exit $$?; \
 	fi; \
 	if test "$@" = update && ! test -x "$(DESTDIR)/usr/bin/anser"; then \
 		printf '%s\n' 'Anser is missing. Run make install first.' >&2; exit 1; \
@@ -64,6 +67,7 @@ install-machine: install-runtime
 		if test -f "$$dir/profile.asr"; then source="$$dir/profile.asr"; fi; \
 		install -m644 "$$source" "$$dir/root.profile.asr"; \
 	fi
+	python3 -BE "$(DESTDIR)/usr/lib/anser/migrate-profiles.py" "$(DESTDIR)/"
 
 $(xpi_manifest): FORCE
 	@mkdir -p "$(@D)"
@@ -71,7 +75,7 @@ $(xpi_manifest): FORCE
 		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
 		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
 
-$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) logo.png logo.txt root.profile.asr Makefile
+$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) logo.png logo.txt $(profiles) Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \

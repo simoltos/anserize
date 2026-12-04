@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from firefox_assets import HOSTS, OMAFOX
+from firefox_assets import omafox_path
 from manage import write
 
 STATE = Path.home() / ".local/state/anser"
@@ -31,13 +31,15 @@ def scoped(action, paths):
         ini = Path(temp) / "profiles.ini"
         ini.write_text(profile_list(paths))
         current = Path.home() / ".local/state/omarchy/current"
+        omafox = omafox_path(Path.home())
+        hosts = Path.home() / ".mozilla/native-messaging-hosts"
         env = dict(os.environ, HOME=temp, OMAFOX_FIREFOX_PROFILES_FILE=str(ini),
                    OMAFOX_ZEN_PROFILES_FILE="/dev/null", OMAFOX_THEME_DIR=str(current / "theme"),
                    OMAFOX_THEME_NAME_FILE=str(current / "theme.name"),
-                   OMAFOX_NATIVE_HOST_PATH=str(OMAFOX / "omafox-native-host"),
-                   OMAFOX_NATIVE_MANIFEST_PATH=str(HOSTS / "org.omarchy.omafox.json"),
-                   OMAFOX_HOOK_SOURCE=str(OMAFOX / "omafox-hook"))
-        subprocess.run([OMAFOX / "omafox", action], env=env, check=True, stdout=subprocess.DEVNULL)
+                   OMAFOX_NATIVE_HOST_PATH=str(omafox / "omafox-native-host"),
+                   OMAFOX_NATIVE_MANIFEST_PATH=str(hosts / "org.omarchy.omafox.json"),
+                   OMAFOX_HOOK_SOURCE=str(omafox / "omafox-hook"))
+        subprocess.run([omafox / "omafox", action], env=env, check=True, stdout=subprocess.DEVNULL)
 
 
 def configured(path):
@@ -83,6 +85,6 @@ def reconcile(desired, apply):
 
 
 if __name__ == "__main__":
-    os.execve(OMAFOX / "omafox", ["omafox", "sync"],
+    os.execve(omafox_path(Path.home()) / "omafox", ["omafox", "sync"],
               dict(os.environ, OMAFOX_FIREFOX_PROFILES_FILE=str(PROFILES),
                    OMAFOX_ZEN_PROFILES_FILE="/dev/null"))

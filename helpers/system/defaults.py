@@ -15,11 +15,19 @@ def json_text(data):
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
-def set_defaults(profile, skel, upstream, local):
+def set_defaults(profile, config, upstream, local, writer=None):
     changed = False
 
     def write(path, content):
         nonlocal changed
+        if writer is not None:
+            changed |= writer(path, content)
+            return
+        if content is None:
+            if path.exists():
+                path.unlink()
+                changed = True
+            return
         if path.is_file() and path.read_text() == content:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -29,19 +37,9 @@ def set_defaults(profile, skel, upstream, local):
         path.write_text(content)
         changed = True
 
-    size = profile.get("ghostty", {}).get("font_size_pt")
-    if size is not None:
-        target = skel / "ghostty/config"
-        source = target if target.is_file() else upstream / "config/ghostty/config"
-        text = source.read_text()
-        key = r"(?m)^[ \t]*font-size[ \t]*=[^\n]*$"
-        entry = f"font-size = {int(size) if size == int(size) else size}"
-        new, count = re.subn(key, entry, text)
-        write(target, new if count else text.rstrip("\n") + "\n" + entry + "\n")
-
     desktop = profile.get("terminal", {}).get("default")
     if desktop is not None:
-        target = skel / "xdg-terminals.list"
+        target = config / "xdg-terminals.list"
         lines = target.read_text().splitlines() if target.is_file() else []
         choices = [
             line.strip()
@@ -59,7 +57,7 @@ def set_defaults(profile, skel, upstream, local):
 
     menu = profile.get("menu", {})
     if menu:
-        target = skel / "omarchy/extensions/omarchy-menu.jsonc"
+        target = config / "omarchy/extensions/omarchy-menu.jsonc"
         entries = jsonc(target.read_text()) if target.is_file() else {}
         original = json_text(entries)
         stock = jsonc((upstream / "default/omarchy/omarchy-menu.jsonc").read_text())
@@ -88,27 +86,28 @@ def set_defaults(profile, skel, upstream, local):
                     del entries[key]["when"]
                     if not entries[key]:
                         del entries[key]
-        if menu.get("browsers") == ["firefox"] and "remove.browser.firefox" in stock:
-            entries.setdefault("remove.browser.firefox", {})["when"] = "false"
+        remove = "remove.browser.firefox"
+        if menu.get("browsers") == ["firefox"] and remove in stock:
+            entries.setdefault(remove, {})["when"] = "false"
+        elif entries.get(remove, {}).get("when") == "false":
+            del entries[remove]["when"]
+            if not entries[remove]:
+                del entries[remove]
         if json_text(entries) != original:
             write(target, json_text(dict(sorted(entries.items()))))
 
     clear = profile.get("dictation", {}).get("clear_if")
-    target = skel / "omarchy/defaults/dictation"
+    target = config / "omarchy/defaults/dictation"
     if selected := profile.get("dictation", {}).get("default"):
         write(target, selected + "\n")
-    elif clear is not None and target.is_file() and target.read_text().strip() == clear:
-        target.unlink()
-        changed = True
+    elif writer is not None or (clear is not None and target.is_file() and target.read_text().strip() == clear):
+        if "dictation" in profile:
+            write(target, None)
 
-    layout = profile.get("workspace", {}).get("default")
-    if layout:
-        write(
-            skel.parent / ".local/state/omarchy/workspace-layouts/default.lua",
-            f'o.workspace_mode({{ default = "{layout}" }})\n',
-        )
-    if profile.get("starship", {}).get("compact"):
-        prompt = (local / "starship.toml").read_text()
-        write(skel / "starship.toml", prompt)
-        write(upstream / "config/starship.toml", prompt)
+    if "starship" in profile:
+        target = config / "starship.toml"
+        if profile["starship"].get("compact"):
+            write(target, (local / "starship.toml").read_text())
+        elif target.is_file():
+            write(target, (upstream / "config/starship.toml").read_text())
     return changed

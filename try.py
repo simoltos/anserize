@@ -478,8 +478,10 @@ def execute(args, work):
     base = STORE / os.readlink(current)
     if not installed(base):
         raise ValueError("The current test disk is unavailable.")
-    for name in ("vars.fd", "key", "known_hosts"):
+    for name in ("vars.fd", "key"):
         shutil.copy2(base / name, work / name)
+    if (base / "known_hosts").is_file():
+        shutil.copy2(base / "known_hosts", work / "known_hosts")
     run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
         "-b", base / "disk.qcow2", work / "disk.qcow2")
     command = [*qemu(firmware()[0]), "-display", "none", "-device", "virtio-vga",

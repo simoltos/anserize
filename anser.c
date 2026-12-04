@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,10 +13,11 @@
 #define STATE "/var/lib/anser"
 #define APPLIED STATE "/applied.asr"
 #define HANDLER "/usr/lib/anser/handle-system.py"
+#define USER_HANDLER "/usr/lib/anser/handle-user.py"
 #define PENDING STATE "/pending-packages.json"
 #define ORIGINS STATE "/package-origins.json"
 
-static const char usage[] = "Usage: anser {diff|apply|check} [FILE.asr]\n"
+static const char usage[] = "Usage: anser {diff|apply|check} [--system|--user] [FILE.asr]\n"
                             "       anser install PACKAGE\n"
                             "       anser defaults\n";
 
@@ -47,22 +49,13 @@ static void save_state(const char *path, json_object *state)
 static void show_changes(json_object *previous, json_object *next)
 {
     json_object *base = defaults();
-    json_object *profiles[] = {previous, next};
-    for (size_t i = 0; i < 2; i++) {
-        if (!profiles[i]) continue;
-        json_object_object_foreach(profiles[i], name, entry) {
-            (void)entry;
-            if (addon_profile(name))
-                json_object_object_add(base, name, json_object_new_array());
-        }
-    }
     json_object_object_foreach(base, key, original) {
+        if (personal_option(key))
+            continue;
         json_object *before = get(get(previous, key), "value");
         json_object *after = get(get(next, key), "value");
-        if (strncmp(key, "desktop.icons.", 14)) {
-            if (!before) before = original;
-            if (!after) after = original;
-        }
+        if (!before) before = original;
+        if (!after) after = original;
         if (!json_object_equal(before, after))
             printf("%s: %s -> %s\n", key, before ? json_object_to_json_string(before) : "inherited",
                    after ? json_object_to_json_string(after) : "inherited");
@@ -74,6 +67,7 @@ static int install_one(const char *name, json_object *pending)
 {
     const char *contents = read_file(PROFILE);
     json_object *options = parse_asr(PROFILE, contents);
+    check_scope(options, PROFILE, false);
     json_object_put(make_plan(options, PROFILE));
     const char *updated = with_package(contents, options, name);
     json_object_put(options);
@@ -121,6 +115,7 @@ static int install_package(const char *name)
     /* A rejected profile must not create an outstanding install request. */
     const char *contents = read_file(PROFILE);
     json_object *options = parse_asr(PROFILE, contents);
+    check_scope(options, PROFILE, false);
     json_object_put(make_plan(options, PROFILE));
     json_object *candidate = parse_asr(PROFILE, with_package(contents, options, name));
     json_object_put(make_plan(candidate, PROFILE));
@@ -137,11 +132,52 @@ static int install_package(const char *name)
     return result;
 }
 
+static void dispatch(const char *handler, const char *action, json_object *request)
+{
+    FILE *input = tmpfile();
+    if (!input || fputs(json_object_to_json_string(request), input) == EOF ||
+        fflush(input) == EOF || fseek(input, 0, SEEK_SET))
+        system_error("Cannot prepare", "the configuration plan");
+    fflush(stdout);
+    run_helper(handler, action, fileno(input));
+    fclose(input);
+}
+
+static int personal_profile(const char *action, const char *path)
+{
+    bool check = !strcmp(action, "check");
+    if (geteuid() == 0 && !check)
+        fatal("Run the user profile command as its owner.");
+    struct passwd *account = getpwuid(geteuid());
+    if (!account)
+        fatal("Cannot find the current account.");
+    if (!path) {
+        path = strf("%s/.config/anser/user.profile.asr", account->pw_dir);
+        if (!regular(path, NULL))
+            return 0;
+    }
+    json_object *options = read_asr(path);
+    json_object *plan = user_plan(options, path);
+    if (check)
+        puts("The user profile is valid.");
+    else
+        dispatch(USER_HANDLER, action, plan);
+    json_object_put(plan);
+    json_object_put(options);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     atexit(free_strings);
     if (argc >= 2 && !strcmp(argv[1], "_packages"))
         return package_command(argc - 2, argv + 2);
+    if (argc == 3 && !strcmp(argv[1], "_split")) {
+        json_object *profiles = split_profile(argv[2], read_file(argv[2]));
+        puts(json_object_to_json_string_ext(profiles, JSON_C_TO_STRING_PLAIN));
+        json_object_put(profiles);
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "install"))
         return install_package(argv[2]);
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
@@ -152,7 +188,7 @@ int main(int argc, char **argv)
         show_defaults();
         return 0;
     }
-    if (argc < 2 || argc > 3) {
+    if (argc < 2 || argc > 4) {
         fputs(usage, stderr);
         return 1;
     }
@@ -161,7 +197,25 @@ int main(int argc, char **argv)
     bool check = !strcmp(action, "check");
     if (!apply && !check && strcmp(action, "diff"))
         fatal("%s", usage);
-    const char *path = argc == 3 ? argv[2] : PROFILE;
+    int next = 2;
+    bool user = false, system = false;
+    if (argc > next && !strcmp(argv[next], "--user")) {
+        user = true;
+        next++;
+    } else if (argc > next && !strcmp(argv[next], "--system")) {
+        system = true;
+        next++;
+    }
+    if (argc > next + 1)
+        fatal("%s", usage);
+    const char *supplied = argc == next + 1 ? argv[next] : NULL;
+    if (apply && geteuid() && !user && !system) {
+        fputs("WARNING: system configuration requires root privileges. Applying the user profile.\n", stderr);
+        user = true;
+    }
+    if (user)
+        return personal_profile(action, supplied);
+    const char *path = supplied ? supplied : PROFILE;
     int lock = -1;
     if (!check) {
         if (access("/usr/share/omarchy/version", R_OK) != 0 || access(HANDLER, X_OK) != 0)
@@ -170,7 +224,7 @@ int main(int argc, char **argv)
             fatal("Run anser apply as root.");
         lock = lock_state(apply);
     }
-    if (apply && argc == 2) {
+    if (apply && !supplied) {
         json_object *pending = state_object(PENDING);
         json_object_object_foreach(pending, name, saved) {
             (void)saved;
@@ -182,6 +236,7 @@ int main(int argc, char **argv)
     }
     const char *contents = read_file(path);
     json_object *options = parse_asr(path, contents);
+    check_scope(options, path, false);
     json_object *plan = make_plan(options, path);
     if (check) {
         puts("The profile is valid.");
@@ -198,22 +253,18 @@ int main(int argc, char **argv)
         json_object_object_add(request, "requested_packages",
                                json_object_get(explicit ? explicit : get(stock, "packages.install")));
         json_object_put(stock);
-        FILE *input = tmpfile();
-        if (!input || fputs(json_object_to_json_string(request), input) == EOF ||
-            fflush(input) == EOF || fseek(input, 0, SEEK_SET))
-            system_error("Cannot prepare", "the system plan");
-        fflush(stdout);
-        run_helper(HANDLER, action, fileno(input));
-        fclose(input);
+        dispatch(HANDLER, action, request);
         if (apply && (!old || strcmp(old, contents))) {
             write_atomic(APPLIED, contents);
             if (chmod(APPLIED, 0644) < 0) system_error("Cannot set permissions on", APPLIED);
             sync_dir(STATE);
         }
-        if (apply) puts("Profile applied.");
+        if (apply) puts("System profile applied.");
         json_object_put(request);
         json_object_put(previous);
         close(lock);
+        if (!system && !supplied)
+            dispatch(HANDLER, apply ? "apply-users" : "diff-users", NULL);
     }
     json_object_put(options);
     json_object_put(plan);

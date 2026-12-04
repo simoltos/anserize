@@ -11,6 +11,7 @@ struct parser {
     const char *file;
     const char *contents;
     const char *next;
+    const char *item_end;
     unsigned line, column;
     json_object *assignments;
     json_object *dictionary;
@@ -129,12 +130,14 @@ static json_object *value(struct parser *parser)
         return string(parser);
     if (take(parser, '[')) {
         json_object *list = json_object_new_array();
+        parser->item_end = NULL;
         if (!take(parser, ']')) {
             do {
                 space(parser);
                 if (*parser->next != '"')
                     syntax(parser, "A list contains quoted strings.");
                 json_object_array_add(list, string(parser));
+                parser->item_end = parser->next;
             } while (take(parser, ','));
             expect(parser, ']');
         }
@@ -220,8 +223,10 @@ static void statements(struct parser *parser, const char *prefix, unsigned depth
             json_object *assignment = json_object_new_object();
             json_object_object_add(assignment, "line", json_object_new_int64(line));
             json_object_object_add(assignment, "value", data);
-            if (!strcmp(path, "packages.install"))
-                json_object_object_add(assignment, "end", json_object_new_int64(end - parser->contents));
+            if (!strcmp(path, "packages.install")) {
+                const char *insert = parser->item_end ? parser->item_end : end - 1;
+                json_object_object_add(assignment, "insert", json_object_new_int64(insert - parser->contents));
+            }
             json_object_object_add(parser->assignments, path, assignment);
         }
         space(parser);
@@ -232,7 +237,8 @@ json_object *parse_asr(const char *path, const char *contents)
 {
     if (!ends_with(path, ".asr"))
         fatal("Use an .asr profile: %s", path);
-    struct parser parser = {path, contents, contents, 1, 1, json_object_new_object(), defaults()};
+    struct parser parser = {.file = path, .contents = contents, .next = contents, .line = 1, .column = 1,
+                            .assignments = json_object_new_object(), .dictionary = defaults()};
     statements(&parser, NULL, 0, 0);
     if (*parser.next)
         syntax(&parser, "Unexpected '}'.");
@@ -251,8 +257,55 @@ const char *with_package(const char *contents, json_object *options, const char 
     for (size_t i = 0; i < count; i++)
         if (!strcmp(json_object_get_string(json_object_array_get_idx(items, i)), name))
             return contents;
-    int offset = json_object_get_int(get(entry, "end")) - 1;
+    int offset = json_object_get_int(get(entry, "insert"));
     return strf("%.*s%s\"%s\"%s", offset, contents, count ? ", " : "", name, contents + offset);
+}
+
+json_object *split_profile(const char *source, const char *contents)
+{
+    json_object *options = parse_asr(source, contents);
+    char *root = NULL, *user = NULL;
+    size_t root_size = 0, user_size = 0;
+    FILE *machine = open_memstream(&root, &root_size), *personal = open_memstream(&user, &user_size);
+    if (!machine || !personal)
+        system_error("Cannot split", source);
+    json_object_object_foreach(options, key, entry) {
+        json_object *data = get(entry, "value");
+        const char *value = json_object_to_json_string_ext(data, JSON_C_TO_STRING_SPACED);
+        if (personal_option(key)) {
+            const char *name = addon_profile(key);
+            if (name) {
+                json_object *quoted = json_object_new_string(name);
+                fprintf(personal, "%s.%s.addons = %s;\n", FIREFOX_PROFILES,
+                        json_object_to_json_string_ext(quoted, JSON_C_TO_STRING_PLAIN), value);
+                json_object_put(quoted);
+            } else {
+                fprintf(personal, "%s = %s;\n", key, value);
+            }
+        } else {
+            fprintf(machine, "%s = %s;\n", key, value);
+        }
+    }
+    json_object *icons = get(options, "desktop.icons.enable");
+    if (icons && !get(options, "desktop.icons.provider"))
+        fprintf(machine, "desktop.icons.provider = %s;\n",
+                json_object_to_json_string(get(icons, "value")));
+    if (fclose(machine) != 0 || fclose(personal) != 0)
+        system_error("Cannot split", source);
+    json_object *system_options = parse_asr(source, user_size ? root : contents);
+    check_scope(system_options, source, false);
+    json_object_put(make_plan(system_options, source));
+    json_object_put(system_options);
+    json_object *user_options = parse_asr(source, user);
+    json_object_put(user_plan(user_options, source));
+    json_object_put(user_options);
+    json_object *result = json_object_new_object();
+    put_string(result, "root", user_size ? root : contents);
+    put_string(result, "user", user);
+    free(root);
+    free(user);
+    json_object_put(options);
+    return result;
 }
 
 json_object *read_asr(const char *path)

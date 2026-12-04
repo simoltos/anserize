@@ -1,0 +1,29 @@
+apps {
+  ghostty.font_size_pt = 12;
+  firefox.addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
+  neovim.cmdline = "bottom";
+  starship.compact = true;
+}
+
+desktop {
+  icons.enable = true;
+  workspace = "floating";
+  workspaces.dynamic = true;
+  touchpad {
+    natural_scroll = true;
+    workspace_swipe = true;
+  }
+}
+
+dock.pins = ["folio", "firefox", "com.mitchellh.ghostty", "omacalc", "omawrite", "X", "YouTube"];
+
+menu {
+  terminals = ["ghostty"];
+  browsers = ["firefox"];
+  dictation = ["voxtype"];
+}
+
+agents.codex {
+  default = true;
+  install = true;
+}

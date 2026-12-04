@@ -43,10 +43,24 @@ def set_field(config, field, target):
             styles.pop(key, None)
 
 
-def preferences(policy, home, state, apply, write):
+def preferences(policy, home, state, apply, write, declarative=False):
     path = (home / ".config/omarchy/shell.json").resolve()
     source = path if path.is_file() else DEFAULTS
     config = json.loads(source.read_text())
+    if declarative:
+        defaults = json.loads(DEFAULTS.read_text())
+        changed = False
+        for field in FIELDS:
+            target = {"value": policy[field]} if field in policy else current(defaults, field)
+            if current(config, field) != target:
+                print(f"{'Set' if apply else 'Would set'} desktop.icons.{field} for {home.name}", flush=True)
+                set_field(config, field, target)
+                changed = True
+        if apply:
+            if changed:
+                write(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+            state.unlink(missing_ok=True)
+        return changed
     saved = json.loads(state.read_text()) if state.is_file() else {}
     owners = dict(saved.get("fields", {}))
     pending = dict(owners)
@@ -165,10 +179,10 @@ def refresh_sessions(config_changed, apply):
                                check=True, stdout=subprocess.DEVNULL)
 
 
-def reconcile_user(policy, home, apply, write):
+def reconcile_user(policy, home, apply, write, declarative=False):
     state = home / ".local/state/anser/desktop-icons.json"
     changed = False
-    if policy or state.is_file():
+    if declarative or policy or state.is_file():
         if apply:
             if not os.geteuid():
                 raise ValueError("Apply desktop icon settings as the desktop user.")
@@ -176,9 +190,9 @@ def reconcile_user(policy, home, apply, write):
             lock = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                changed = preferences(policy, home, state, True, write)
+                changed = preferences(policy, home, state, True, write, declarative)
             finally:
                 os.close(lock)
         else:
-            changed = preferences(policy, home, state, False, write)
+            changed = preferences(policy, home, state, False, write, declarative)
     refresh_sessions(changed, apply)

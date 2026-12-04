@@ -1,80 +1,30 @@
 #!/usr/bin/python3 -BE
-"""Apply a validated Anser plan to Omarchy and its local desktop accounts."""
+"""Apply a validated system profile and dispatch personal profiles."""
 
 import hashlib
 import json
 import os
 from pathlib import Path
-import pwd
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
 
-import agent_install
-import firefox_addons
-import firefox_assets
 import manage
 
 STATE = Path("/var/lib/anser")
 HELPERS = Path("/usr/lib/anser")
 UPSTREAM = Path("/usr/share/omarchy")
-SIZE = re.compile(r"(?m)^[ \t]*font-size[ \t]*=[^\n]*$")
-NOICE = 'return { { "folke/noice.nvim", opts = { cmdline = { view = "cmdline" } } } }\n'
 
 
-def setting(path, content, apply):
-    old = path.read_text() if path.is_file() else None
-    if old == content:
-        return
-    print(f"{'Set' if apply else 'Would set'} {path}", flush=True)
-    if apply:
-        if content is None:
-            path.unlink()
-        else:
-            manage.write(path, content)
-
-
-def personal(home, plan, previous, apply):
-    for name in plan.get("applications", {}).get("remove", []):
-        path = home / ".local/share/applications" / name
-        if path.is_file() or path.is_symlink():
-            print(f"{'Remove' if apply else 'Would remove'} {path}", flush=True)
-            if apply:
-                path.unlink()
-    config = home / ".config"
-    points = plan.get("ghostty", {}).get("font_size_pt")
-    if points is not None:
-        target = config / "ghostty/config.ghostty"
-        if not target.exists():
-            target = config / "ghostty/config"
-        template = target if target.is_file() else UPSTREAM / "config/ghostty/config"
-        text = template.read_text()
-        new, count = SIZE.subn(f"font-size = {points}", text)
-        setting(target, new if count else text.rstrip("\n") + f"\nfont-size = {points}\n", apply)
-
-    path = config / "nvim/lua/plugins/anserize-cmdline.lua"
-    if plan.get("editor", {}).get("cmdline") == "bottom":
-        setting(path, NOICE, apply)
-    elif previous.get("editor", {}).get("cmdline") == "bottom" and path.is_file():
-        if path.read_text() != NOICE:
-            raise ValueError(f"Resolve the local change in {path} before removing it.")
-        setting(path, None, apply)
-
-    path = home / ".local/state/omarchy/workspace-layouts/default.lua"
-    layout = plan.get("workspace", {}).get("default")
-    if layout:
-        setting(path, f'o.workspace_mode({{ default = "{layout}" }})\n', apply)
-    elif previous.get("workspace", {}).get("default"):
-        setting(path, None, apply)
-
-
-def homes(plan, previous, apply):
-    personal(Path("/etc/skel"), plan, previous, apply)
+def users(action):
+    failed = []
     for account in manage.desktop_users():
-        args = [sys.executable, "-BE", __file__, "user", "apply" if apply else "diff"]
-        manage.run_for_user(account, args, input=json.dumps([plan, previous]), text=True)
+        try:
+            manage.run_for_user(account, ["/usr/bin/anser", action, "--user"])
+        except subprocess.CalledProcessError:
+            failed.append(account.pw_name)
+    if failed:
+        raise ValueError("Profiles still need attention for " + ", ".join(failed) + ".")
 
 
 def verified_package(path, checksum):
@@ -118,14 +68,8 @@ def prepare_pins(packages, installed):
 
 def main():
     action = sys.argv[1]
-    if action == "user":
-        plan, previous = json.load(sys.stdin)
-        home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
-        apply = sys.argv[2] == "apply"
-        manage.desktop_icons.reconcile_user(plan.get("desktop_icons", {}), home, apply, manage.write)
-        manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write)
-        firefox_addons.reconcile(plan.get("browser", {}), apply)
-        personal(home, plan, previous, apply)
+    if action in ("apply-users", "diff-users"):
+        users(action.removesuffix("-users"))
         return
     request = json.load(sys.stdin)
     plan = request["plan"]
@@ -150,13 +94,6 @@ def main():
             removed.discard("neovim")
         else:
             removed.add("omarchy-nvim")
-    browser = plan.get("browser", {})
-    assets = firefox_assets.resolve(browser, action == "apply")
-    if assets:
-        browser["addon_files"] = assets
-        wanted.update({"python-gobject", "libsoup3"})
-        if "amo:omafox" in assets and not firefox_assets.OMAFOX.is_dir() and not shutil.which("cc"):
-            wanted.add("gcc")
     origins = STATE / "package-origins.json"
     previous_owners = json.loads(origins.read_text()) if origins.exists() else {}
     extras = set(request["requested_packages"])
@@ -179,11 +116,9 @@ def main():
         manage.desktop_icons_backport.ensure(plan.get("desktop_icons", {}).get("enable", False), apply=False)
         for path, _ in manage.panel_changes(UPSTREAM, plan.get("agents", {}).get("hide_in_panel", [])):
             print(f"Update agent panel in {path}", flush=True)
-        homes(plan, previous, False)
         return
     if action != "apply" or os.geteuid() != 0:
         raise ValueError("Expected a validated system apply from anser.")
-    agent_install.prepare(plan.get("agents", {}).get("install", []))
     packages["pinned_files"] = prepare_pins(packages, installed)
     # Remember ownership before installing. An interrupted first apply can
     # then distinguish a retry from a package originally installed by the user.
@@ -195,13 +130,11 @@ def main():
             subprocess.run([HELPERS / "install-packages.sh", source.name], check=True)
     else:
         subprocess.run(["/usr/bin/anser", "_packages", "apply"], input=json.dumps(packages), text=True, check=True)
-    firefox_assets.install_hosts(assets)
     if plan["package_apps"]["foot"] and "foot.desktop" in previous.get("applications", {}).get("remove", []):
         stock = UPSTREAM / "default/applications/foot.desktop"
         if stock.is_file():
             manage.write(UPSTREAM / "applications/foot.desktop", stock.read_bytes())
     manage.install_policy(plan, HELPERS)
-    homes(plan, previous, True)
     manage.write(origins, json.dumps({name: previous_owners[name] for name in extras}, sort_keys=True) + "\n")
 
 

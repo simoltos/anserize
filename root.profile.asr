@@ -2,14 +2,12 @@ apps {
   ghostty {
     enable = true;
     default = ["terminal"];
-    font_size_pt = 12;
   }
   foot.enable = false;
 
   firefox {
     enable = true;
     default = ["browser", "pdf"];
-    addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
     exclude_schemes = ["mailto"];
   }
   chromium.enable = false;
@@ -19,7 +17,6 @@ apps {
   neovim {
     default = ["editor", "markdown"];
     omarchy = true;
-    cmdline = "bottom";
   }
   obsidian.enable = false;
 
@@ -36,7 +33,6 @@ apps {
     choose_model = true;
   }
   qemu.enable = true;
-  starship.compact = true;
 }
 
 packages.install = ["cjson"];
@@ -54,22 +50,11 @@ webapps {
 }
 
 desktop {
-  icons.enable = true;
-  workspace = "floating";
+  icons.provider = true;
   branding = "anser";
-}
-dock.pins = ["folio", "firefox", "com.mitchellh.ghostty", "omacalc", "omawrite", "X", "YouTube"];
-menu {
-  terminals = ["ghostty"];
-  browsers = ["firefox"];
-  dictation = ["voxtype"];
 }
 agents {
   exclude = ["grok", "grokbot"];
   login_feedback = true;
   claude.show_in_panel = false;
-  codex {
-    default = true;
-    install = true;
-  }
 }
