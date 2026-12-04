@@ -302,6 +302,20 @@ class PackageRecovery(unittest.TestCase):
         self.assertTrue((self.state / "pending-packages.json").is_file())
         self.assertEqual(before, self.profile.read_bytes())
 
+    def test_program_check_is_required_before_activation(self):
+        checks = self.root / "etc/anser/checks.d"
+        checks.mkdir()
+        check = checks / "payload"
+        check.write_text('#!/bin/sh\ntouch /var/lib/check-ran\ngrep -q good /usr/share/anser-lab/hook-value\n')
+        check.chmod(0o755)
+        before = self.checkpoint()
+        self.assertNotEqual(self.install("lab-hooked", ok=False).returncode, 0)
+        self.assertEqual(self.checkpoint(), before)
+        self.publish("hook-fixed")
+        self.call("anser", "retry")
+        self.assertIn("lab-hooked", self.inventory())
+        self.assertFalse((self.root / "var/lib/check-ran").exists())
+
     def test_catalog_and_package_signatures(self):
         for broken in ("bad-catalog", "bad-package"):
             self.publish(broken)

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -140,7 +141,7 @@ def sandbox(root, boot, *, network=False):
     # libalpm changes file ownership, drops download privileges and runs chrooted hooks.
     for cap in ("CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "SETFCAP", "SYS_CHROOT"):
         args.extend(("--cap-add", "CAP_" + cap))
-    return [*args, "--"]
+    return args
 
 
 def checksum(path):
@@ -196,19 +197,33 @@ def loadable(paths):
 def verify(root, boot, request):
     caches = prepare(root, request)
     data = json.dumps(request).encode()
-    run(*sandbox(root, boot, network=True), "/usr/bin/anser", "_packages", "fetch", input=data)
+    run(*sandbox(root, boot, network=True), "--", "/usr/bin/anser", "_packages", "fetch", input=data)
     save_archives(root, caches, request["plan"])
     isolated = sandbox(root, boot)
-    probe = [*isolated, "/usr/lib/anser/preflight.py", "loadable"]
+    probe = [*isolated, "--", "/usr/lib/anser/preflight.py", "loadable"]
     before = request["programs"]
     if before:
         before = json.loads(run(*probe, input=json.dumps(before).encode(), stdout=subprocess.PIPE).stdout)
-    run(*isolated, "/usr/bin/anser", "_packages", "candidate", input=data)
+    run(*isolated, "--", "/usr/bin/anser", "_packages", "candidate", input=data)
     if before:
         after = json.loads(run(*probe, input=json.dumps(before).encode(), stdout=subprocess.PIPE).stdout)
         broken = sorted(set(before) - set(after))
         if broken:
             raise ValueError("The trial broke installed executables: " + ", ".join(broken))
+    # Keep the administrator's probes independent of files changed by the trial.
+    checks = Path("/etc/anser/checks.d")
+    if checks.exists():
+        mode = checks.lstat()
+        if not stat.S_ISDIR(mode.st_mode) or mode.st_uid != 0 or mode.st_mode & 0o022:
+            raise ValueError(f"Expected a root-owned check directory at {checks}.")
+        for check in sorted(checks.iterdir()):
+            info = check.lstat()
+            if not info.st_mode & 0o111:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError(f"Expected a root-owned executable check at {check}.")
+            run(*isolated, "--ro-bind", checks, "/run/anser-checks", "--",
+                "/run/anser-checks/" + check.name, stdin=subprocess.DEVNULL, timeout=30)
 
 
 def check(request):
