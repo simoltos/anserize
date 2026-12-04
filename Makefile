@@ -19,7 +19,7 @@ local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.x
 xpi_manifest = .local/cache/firefox-addons.sha256
 
 .DELETE_ON_ERROR:
-.PHONY: all install update install-runtime install-machine test FORCE
+.PHONY: all install update install-runtime install-machine test test-vm FORCE
 all: $(archive)
 
 anser: $(objects)
@@ -27,6 +27,9 @@ anser: $(objects)
 
 test: anser
 	python3 -B -m unittest discover -s test -p '*.py'
+
+test-vm: anser
+	python3 -B test/vm/run.py
 
 %.o: %.c anser.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
