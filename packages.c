@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #define CONFIG "/etc/pacman.conf"
+#define RECOVERY "/var/lib/anser/interrupted-transaction.json"
 
 struct package_config {
     json_object *sections;
@@ -26,6 +27,8 @@ struct transaction {
     enum { LIVE, IMAGE, FETCH, CANDIDATE } mode;
     bool committing;
     bool commit_failed;
+    json_object *live_plan;
+    bool journaled;
     const char *staged_catalogs;
     const char *active_catalogs;
 };
@@ -180,6 +183,10 @@ static void event(void *ctx, alpm_event_t *event)
        execution errors once libalpm starts hooks or file changes. */
     if (event->type == ALPM_EVENT_TRANSACTION_START || event->type == ALPM_EVENT_HOOK_START)
         worker->committing = true;
+    if (event->type == ALPM_EVENT_TRANSACTION_START && worker->live_plan && !worker->journaled) {
+        write_atomic(RECOVERY, json_object_to_json_string_ext(worker->live_plan, JSON_C_TO_STRING_PLAIN));
+        worker->journaled = true;
+    }
     if (event->type == ALPM_EVENT_SCRIPTLET_INFO)
         fputs(event->scriptlet_info.line, stderr);
 }
@@ -402,8 +409,8 @@ static bool reboot_package(alpm_pkg_t *pkg)
 
 enum result { SUCCESS, RETRY, STOP };
 
-/* Lock, catalog and downloaded archives must describe the same transaction in the
-   trial and on the machine. Also pin the ALPM install reason of every new target. */
+/* Bind the rehearsal to the exact package names, archives and versions selected
+   under the live lock. Repository order and dependency resolution must agree. */
 static json_object *transaction_plan(alpm_handle_t *handle)
 {
     json_object *plan = json_object_new_object();
@@ -487,6 +494,11 @@ static enum result transact(struct transaction *worker, json_object *packages, b
     alpm_errno_t error = ALPM_ERR_OK;
     alpm_list_t *details = NULL;
     bool boot = false, upgrading = false;
+    if (worker->mode == LIVE && regular(RECOVERY, NULL)) {
+        fprintf(stderr, "A live package transaction was interrupted. Its plan is in %s. "
+                "Restore the pre-transaction snapshot or verify the repair before clearing this record.\n", RECOVERY);
+        goto done;
+    }
 
     for (size_t i = 0; i < count(removed); i++) {
         const char *name = json_object_get_string(json_object_array_get_idx(removed, i));
@@ -573,13 +585,14 @@ static enum result transact(struct transaction *worker, json_object *packages, b
             result = RETRY;
             goto done;
         }
-        if (upgrading && worker->mode == LIVE &&
+        if (worker->mode == LIVE &&
             !run_system("/usr/bin/omarchy", (char *const[]){"omarchy", "snapshot", "create", NULL})) {
-            fputs("Cannot create the system snapshot for the package upgrade.\n", stderr);
+            fputs("Cannot create the pre-transaction system snapshot.\n", stderr);
             goto done;
         }
         worker->commit_failed = false;
         worker->committing = false;
+        worker->live_plan = worker->mode == LIVE ? plan : NULL;
         int committed = alpm_trans_commit(handle, &details);
         worker->committing = false;
         if (committed < 0)
@@ -632,7 +645,6 @@ failed:
         error == ALPM_ERR_PKG_MISSING_SIG)
         result = RETRY;
 done:
-    json_object_put(plan);
     if (error != ALPM_ERR_OK)
         report_transaction_error(error, details);
     if (worker->staged_catalogs) {
@@ -645,6 +657,16 @@ done:
             sync_dir(alpm_option_get_dbpath(handle));
         }
     }
+    if (worker->journaled && result == SUCCESS) {
+        if (unlink(RECOVERY) < 0)
+            system_error("Cannot clear", RECOVERY);
+        sync_dir("/var/lib/anser");
+    } else if (worker->journaled) {
+        fprintf(stderr, "Live transaction incomplete. The recovery plan is in %s.\n", RECOVERY);
+        result = STOP;
+    }
+    worker->live_plan = NULL;
+    json_object_put(plan);
     check_alpm(handle, alpm_trans_release(handle), "Release the package database");
     return result;
 }
