@@ -283,6 +283,18 @@ static bool complete_record(alpm_handle_t *handle, alpm_pkg_t *package)
     return regular(strf("%s/desc", entry), NULL) && regular(strf("%s/files", entry), NULL);
 }
 
+static char *manifest_digest(alpm_handle_t *handle, alpm_pkg_t *pkg)
+{
+    const char *path = strf("%s/local/%s-%s/mtree", alpm_option_get_dbpath(handle),
+                            alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg));
+    if (!regular(path, NULL))
+        return NULL;
+    char *digest = alpm_compute_sha256sum(path);
+    if (!digest)
+        fatal("Cannot verify installed package manifest %s.", path);
+    return digest;
+}
+
 json_object *package_inventory(const char *config)
 {
     struct package_config settings = read_config(config ? config : CONFIG);
@@ -325,7 +337,7 @@ static bool contains(json_object *items, const char *name)
 static int lock_transaction(alpm_handle_t *handle, int flags)
 {
     for (unsigned attempt = 0;; attempt++) {
-        if (alpm_trans_init(handle, ALPM_TRANS_FLAG_NEEDED | flags) == 0)
+        if (alpm_trans_init(handle, flags) == 0)
             return 0;
         if (alpm_errno(handle) != ALPM_ERR_HANDLE_LOCK || attempt == 5)
             return -1;
@@ -463,7 +475,10 @@ static enum result transact(struct transaction *worker, json_object *packages, b
     alpm_db_t *local = alpm_get_localdb(handle);
     json_object *wanted = get(packages, "install"), *removed = get(packages, "remove");
     json_object *pinned = get(packages, "pinned_files");
-    if (lock_transaction(handle, worker->mode == FETCH ? ALPM_TRANS_FLAG_DOWNLOADONLY : 0) < 0) {
+    int flags = count(pinned) ? 0 : ALPM_TRANS_FLAG_NEEDED;
+    if (worker->mode == FETCH)
+        flags |= ALPM_TRANS_FLAG_DOWNLOADONLY;
+    if (lock_transaction(handle, flags) < 0) {
         report_transaction_error(alpm_errno(handle), NULL);
         return STOP;
     }
@@ -586,10 +601,21 @@ static enum result transact(struct transaction *worker, json_object *packages, b
     for (size_t i = 0; i < count(wanted); i++) {
         const char *name = json_object_get_string(json_object_array_get_idx(wanted, i));
         alpm_pkg_t *pkg = alpm_db_get_pkg(local, name);
-        const char *version = string_at(get(get(packages, "rc"), name), "version");
+        json_object *pin = get(get(packages, "rc"), name);
+        const char *version = string_at(pin, "version");
         if (!pkg || !complete_record(handle, pkg) || (version && strcmp(version, alpm_pkg_get_version(pkg)))) {
             fprintf(stderr, "Package %s has no complete record after the transaction.\n", name);
             goto done;
+        }
+        if (pin) {
+            const char *expected_hash = string_at(pin, "mtree_sha256");
+            char *hash = manifest_digest(handle, pkg);
+            bool matches = hash && expected_hash && !strcmp(hash, expected_hash);
+            free(hash);
+            if (!matches) {
+                fprintf(stderr, "Installed %s has a different package manifest.\n", name);
+                goto done;
+            }
         }
         if (alpm_pkg_get_reason(pkg) != ALPM_PKG_REASON_EXPLICIT &&
             alpm_pkg_set_reason(pkg, ALPM_PKG_REASON_EXPLICIT) < 0)
@@ -835,7 +861,7 @@ int package_command(int argc, char **argv)
         json_object_put(packages);
         return result;
     }
-    if ((!strcmp(action, "owner") || !strcmp(action, "files")) && argc == 2) {
+    if ((!strcmp(action, "owner") || !strcmp(action, "files") || !strcmp(action, "manifest")) && argc == 2) {
         struct package_config settings = read_config(CONFIG);
         alpm_handle_t *handle = open_database(settings, settings.dbpath, false, NULL);
         int rc = 1;
@@ -850,7 +876,12 @@ int package_command(int argc, char **argv)
             }
         } else {
             alpm_pkg_t *pkg = alpm_db_get_pkg(alpm_get_localdb(handle), argv[1]);
-            if (pkg) {
+            if (pkg && !strcmp(action, "manifest")) {
+                char *hash = manifest_digest(handle, pkg);
+                puts(hash ? hash : "");
+                free(hash);
+                rc = 0;
+            } else if (pkg) {
                 alpm_filelist_t *files = alpm_pkg_get_files(pkg);
                 for (size_t i = 0; i < files->count; i++)
                     printf("/%s\n", files->files[i].name);

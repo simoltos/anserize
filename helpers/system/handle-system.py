@@ -44,8 +44,12 @@ def prepare_pins(packages, installed):
         cache = Path("/var/cache/anser")
     pinned = []
     for name, pin in packages.get("rc", {}).items():
-        if name not in packages.get("install", []) or installed.get(name) == pin["version"]:
+        if name not in packages.get("install", []):
             continue
+        if installed.get(name) == pin["version"]:
+            manifest = subprocess.check_output(["/usr/bin/anser", "_packages", "manifest", name], text=True)
+            if manifest.strip() == pin["mtree_sha256"]:
+                continue
         url = pin["url"]
         directory = cache / "pinned" / pin["sha256"]
         directory.mkdir(parents=True, exist_ok=True)

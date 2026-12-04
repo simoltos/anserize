@@ -510,6 +510,7 @@ json_object *make_plan(json_object *overrides, const char *source)
         put_string(pin, "version", "0.7.5-2");
         put_string(pin, "url", "https://pkgs.omarchy.org/rc/x86_64/folio-0.7.5-2-x86_64.pkg.tar.zst");
         put_string(pin, "sha256", "e8d00f712c0310fec15022f43d398ff99bb86b113178814e8c60c8d190b80496");
+        put_string(pin, "mtree_sha256", "74c51ff4b20b5f53b85a96aa8f582c90f0e8dba75487c70873ce66aa8e81b0fe");
         add_name(install, "poppler");
         add_name(install, "gvfs-smb");
         add_name(install, "gvfs-nfs");
