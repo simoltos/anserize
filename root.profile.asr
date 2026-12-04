@@ -31,9 +31,15 @@ apps {
 
   moonlight.enable = false;
   superwhisper.enable = false;
-  voxtype.choose_model = true;
+  voxtype {
+    enable = true;
+    choose_model = true;
+  }
+  qemu.enable = true;
   starship.compact = true;
 }
+
+packages.install = ["cjson"];
 
 webapps {
   basecamp.enable = false;

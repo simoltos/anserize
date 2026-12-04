@@ -7,8 +7,7 @@ pacman-key --gpgdir "$keys" --init
 pacman-key --gpgdir "$keys" --populate archlinux omarchy
 
 # Keep the sync databases and network settings from the ISO.
-plan=$1
-shift
+packages=$1
 sync_created=
 if [[ ! -d /var/lib/pacman/sync ]]; then
   mkdir /var/lib/pacman/sync
@@ -21,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 shopt -s nullglob
-mapfile -t pinned < <(jq -r '.packages.pinned_files[]?' "$plan")
+mapfile -t pinned < <(jq -r '.pinned_files[]?' "$packages")
 pin_config="$scratch/pinned.conf"
 : > "$pin_config"
 if ((${#pinned[@]})); then
@@ -58,8 +57,7 @@ Server = file://$cache
 CONF
 fi
 if ((${#pinned[@]} || ${#archives[@]})); then
-  if pacman --config "$scratch/cache.conf" -Sp --needed -- "$@" > /dev/null; then
-    pacman --config "$scratch/cache.conf" -S --needed --noconfirm -- "$@"
+  if /usr/bin/anser _packages cached "$packages" "$scratch/cache.conf"; then
     exit 0
   fi
 fi
@@ -74,21 +72,9 @@ templates=/usr/share/omarchy/default/pacman
 sed -E -e "s|/etc/pacman.d/mirrorlist|$scratch/mirrorlist|g" \
   -e '/^\[options\]/a SigLevel = PackageRequired PackageTrustedOnly' \
   -e '/^[[:space:]]*SigLevel[[:space:]]*=/s/$/ PackageRequired PackageTrustedOnly/' \
+  -e '/^[[:space:]]*DownloadUser[[:space:]]*=/d' \
   "$templates/pacman-$channel.conf" >"$scratch/online.conf"
 sed -i "/^\[omarchy\]/i Include = $pin_config" "$scratch/online.conf"
 cp "$templates/mirrorlist-$channel" "$scratch/mirrorlist"
-options=(--config "$scratch/online.conf" --gpgdir "$keys" --cachedir "$cache")
-pacman "${options[@]}" -Sy --noconfirm
-pacman "${options[@]}" -Sp --needed --print-format '%l' -- "$@" >"$scratch/urls"
-pacman "${options[@]}" -S --needed --noconfirm -- "$@"
-# Some repositories put the signature in the database. Keep a copy for offline use.
-while IFS= read -r url; do
-  name=${url##*/}
-  if [[ $url == https://* && -f $cache/$name && ! -s $cache/$name.sig ]]; then
-    if curl -fsSL --proto '=https' --max-time 25 "$url.sig" -o "$cache/$name.sig.part"; then
-      mv -- "$cache/$name.sig.part" "$cache/$name.sig"
-    else
-      rm -f -- "$cache/$name.sig.part"
-    fi
-  fi
-done <"$scratch/urls"
+sed -i "/^\[options\]/a GPGDir = $keys\nCacheDir = $cache" "$scratch/online.conf"
+/usr/bin/anser _packages image "$packages" "$scratch/online.conf"

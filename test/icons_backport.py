@@ -35,14 +35,14 @@ class DesktopIconsBackportTest(unittest.TestCase):
         command.chmod(0o755)
         template.write_text("first\nfloating\nlast\n")
         self.git("add", ".")
-        self.asset.write_bytes(self.git("diff", "--cached", "--full-index"))
+        self.asset.write_bytes(self.git("diff", "--cached", "--full-index", "--src-prefix=a/", "--dst-prefix=b/"))
         self.installed = self.root / self.shared
         self.installed.parent.mkdir(parents=True)
         self.installed.write_text("first\nstock\nlast\n")
         self.command = self.root / icons.COMMAND
         self.enterContext(patch.multiple(icons, ROOT=self.root, STATE=self.state, ASSET=self.asset))
         self.native = self.enterContext(patch.object(icons, "native_available", return_value=False))
-        self.enterContext(patch.object(icons.subprocess, "check_output", return_value="omarchy 4.5.0-3"))
+        self.enterContext(patch.object(icons.subprocess, "check_output", return_value='{"omarchy":"4.5.0-3"}'))
 
     def test_apply_refresh_and_release(self):
         self.assertTrue(icons.ensure(True, apply=False))

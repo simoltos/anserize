@@ -36,9 +36,9 @@ trap restore_dns EXIT
 printf 'nameserver 10.0.2.3\n' >"$resolver"
 tar -xf /run/anserize-input/runtime.tar -C "$root"
 install -d -m755 "$root/etc/anser" "$root/var/lib/anser"
-install -m644 /run/anserize-input/profile.asr "$root/etc/anser/profile.asr"
+install -m644 /run/anserize-input/root.profile.asr "$root/etc/anser/root.profile.asr"
 arch-chroot -r "$root" /usr/bin/env ANSERIZE_CHANNEL="$ANSERIZE_CHANNEL" /usr/bin/anser apply
-arch-chroot -r "$root" sha256sum /usr/bin/anser /etc/anser/profile.asr
+arch-chroot -r "$root" sha256sum /usr/bin/anser /etc/anser/root.profile.asr
 restore_dns
 trap - EXIT
 umount "$root"/mnt/anserize-{cache,tmp,input}

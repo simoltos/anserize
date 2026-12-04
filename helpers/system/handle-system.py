@@ -94,7 +94,7 @@ def prepare_pins(packages, installed):
         cache = Path("/var/cache/anser")
     pinned = []
     for name, pin in packages.get("rc", {}).items():
-        if name in installed:
+        if installed.get(name) == pin["version"]:
             continue
         url = pin["url"]
         directory = cache / "pinned" / pin["sha256"]
@@ -132,9 +132,24 @@ def main():
     previous = request["previous"] or {}
     # The desktop plan describes changes from a stock image. For a running
     # system, also resolve a return to the stock package and released extras.
-    installed = set(subprocess.check_output(["pacman", "-Qq"], text=True).splitlines())
+    installed = json.loads(subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True))
     packages = plan.setdefault("packages", {})
     wanted = set(packages.get("install", []))
+    removed = set(packages.get("remove", []))
+    image = Path("/mnt/anserize-input").is_mount()
+    before_apps = previous.get("package_apps", {})
+    for package, enabled in plan["package_apps"].items():
+        if package == "omarchy-nvim" and image:
+            continue
+        if enabled and before_apps.get(package) is False:
+            wanted.add(package)
+        if not enabled and before_apps.get(package) is True:
+            removed.add(package)
+    if plan.get("editor", {}).get("stock_neovim"):
+        if image:
+            removed.discard("neovim")
+        else:
+            removed.add("omarchy-nvim")
     browser = plan.get("browser", {})
     assets = firefox_assets.resolve(browser, action == "apply")
     if assets:
@@ -142,12 +157,9 @@ def main():
         wanted.update({"python-gobject", "libsoup3"})
         if "amo:omafox" in assets and not firefox_assets.OMAFOX.is_dir() and not shutil.which("cc"):
             wanted.add("gcc")
-    removed = set(packages.get("remove", []))
-    if request["foot"] and "foot" not in installed:
-        wanted.add("foot")
-    origins = STATE / "extra-packages.json"
+    origins = STATE / "package-origins.json"
     previous_owners = json.loads(origins.read_text()) if origins.exists() else {}
-    extras = set(request["extras"])
+    extras = set(request["requested_packages"])
     for name in extras - previous_owners.keys():
         previous_owners[name] = name in installed
     for name, preexisting in previous_owners.items():
@@ -159,9 +171,9 @@ def main():
         path = UPSTREAM / "applications" / name
         if path.is_file():
             print(f"{'Remove' if action == 'apply' else 'Would remove'} {path}", flush=True)
-    for pkg in sorted(set(packages.get("install", [])) - installed):
+    for pkg in sorted(wanted - installed.keys()):
         print(f"Install package {pkg}", flush=True)
-    for pkg in sorted(set(packages.get("remove", [])) & installed):
+    for pkg in sorted(removed & installed.keys()):
         print(f"Remove package {pkg}", flush=True)
     if action == "diff":
         manage.desktop_icons_backport.ensure(plan.get("desktop_icons", {}).get("enable", False), apply=False)
@@ -176,12 +188,15 @@ def main():
     # Remember ownership before installing. An interrupted first apply can
     # then distinguish a retry from a package originally installed by the user.
     manage.write(origins, json.dumps(previous_owners, sort_keys=True) + "\n")
-    with tempfile.NamedTemporaryFile(mode="w", dir="/run", prefix="anserize-") as source:
-        json.dump(plan, source)
-        source.flush()
-        subprocess.run([HELPERS / "apply-profile.sh", source.name], check=True)
+    if image:
+        with tempfile.NamedTemporaryFile(mode="w", dir="/run", prefix="anserize-") as source:
+            json.dump(packages, source)
+            source.flush()
+            subprocess.run([HELPERS / "install-packages.sh", source.name], check=True)
+    else:
+        subprocess.run(["/usr/bin/anser", "_packages", "apply"], input=json.dumps(packages), text=True, check=True)
     firefox_assets.install_hosts(assets)
-    if request["foot"] and "foot.desktop" in previous.get("applications", {}).get("remove", []):
+    if plan["package_apps"]["foot"] and "foot.desktop" in previous.get("applications", {}).get("remove", []):
         stock = UPSTREAM / "default/applications/foot.desktop"
         if stock.is_file():
             manage.write(UPSTREAM / "applications/foot.desktop", stock.read_bytes())

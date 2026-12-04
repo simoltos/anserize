@@ -1,30 +1,24 @@
 """Leave new users with stock Neovim after Omarchy finalizes the system."""
 
 import errno
+import json
 import re
 import subprocess
 from pathlib import Path
 
 
 def nvim_package_files():
-    installed = subprocess.check_output(["pacman", "-Qq"], text=True).splitlines()
+    installed = json.loads(subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True))
     if "omarchy-nvim" not in installed:
         return []
-    return subprocess.check_output(["pacman", "-Qlq", "omarchy-nvim"], text=True).splitlines()
+    return subprocess.check_output(["/usr/bin/anser", "_packages", "files", "omarchy-nvim"], text=True).splitlines()
 
 
 def remove_omarchy_nvim(remove_editor):
-    installed = subprocess.check_output(["pacman", "-Qqe"], text=True).splitlines()
-    if remove_editor:
-        present = subprocess.check_output(["pacman", "-Qq"], text=True).splitlines()
-        drop = [p for p in ("omarchy-nvim", "neovim") if p in present]
-        if drop:
-            subprocess.run(["pacman", "-R", "--noconfirm", "--", *drop], check=True)
-        return
-    if "neovim" not in installed:
-        raise ValueError("Install neovim explicitly before removing omarchy-nvim.")
-    if nvim_package_files():
-        subprocess.run(["pacman", "-R", "--noconfirm", "omarchy-nvim"], check=True)
+    desired = {"remove": ["omarchy-nvim", "neovim"] if remove_editor else ["omarchy-nvim"]}
+    if not remove_editor:
+        desired["install"] = ["neovim"]
+    subprocess.run(["/usr/bin/anser", "_packages", "apply"], input=json.dumps(desired), text=True, check=True)
 
 
 def set_stock_neovim(local, write):

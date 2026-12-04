@@ -20,7 +20,7 @@ COMMAND = Path("usr/bin/omarchy-desktop-icons-anser")
 
 def native_available():
     return (ROOT / MANIFEST).is_file() and subprocess.run(
-        ["pacman", "-Qqo", "--", "/" + str(MANIFEST)],
+        ["/usr/bin/anser", "_packages", "owner", "/" + str(MANIFEST)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ).returncode == 0
 
@@ -117,7 +117,8 @@ def _reconcile(enabled, apply):
     native = native_available()
     patch = ASSET.read_text() if enabled and not native else None
     if patch:
-        version = subprocess.check_output(["pacman", "-Q", "omarchy"], text=True, stderr=subprocess.PIPE).split()[-1]
+        inventory = subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True)
+        version = json.loads(inventory).get("omarchy", "")
         if not re.fullmatch(r"(?:[0-9]+:)?4\.5\.0-[0-9.]+", version):
             raise ValueError(f"Omarchy {version} does not provide desktop icons and has no supported Anser backport.")
         if (ROOT / MANIFEST).exists():

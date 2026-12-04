@@ -100,7 +100,7 @@ void sync_dir(const char *path)
     close(fd);
 }
 
-static char *read_text(FILE *stream, const char *description)
+char *read_stream(FILE *stream, const char *description)
 {
     enum { LIMIT = 16 * 1024 * 1024 };
     size_t length = 0, capacity = 4096;
@@ -138,7 +138,7 @@ char *read_file(const char *path)
     FILE *stream = fdopen(fd, "r");
     if (!stream)
         system_error("Cannot read", path);
-    char *text = read_text(stream, path);
+    char *text = read_stream(stream, path);
     fclose(stream);
     return text;
 }

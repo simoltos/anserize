@@ -23,9 +23,11 @@ HELPERS = PROJECT / "helpers"
 STORE = PROJECT / "vm"
 USER = "tester"
 HELP = """Usage: ./try.py [FILE.iso]
+       ./try.py exec -- COMMAND [ARG...]
 
 Install the ISO from iso/ if necessary, then open its desktop.
-If iso/ is empty, open the current test disk."""
+If iso/ is empty, open the current test disk.
+The exec command runs via SSH on a temporary copy of the current test disk."""
 
 
 def run(*args, **options):
@@ -215,7 +217,7 @@ def monitor(guest, command, **arguments):
 
 def check_boot(guest, machine):
     if not guest.stdout.readline():
-        raise RuntimeError("QEMU could not open the desktop window.")
+        raise RuntimeError("QEMU could not start the test machine.")
     monitor(guest, "qmp_capabilities")
     network = monitor(
         guest, "human-monitor-command", **{"command-line": "info usernet"}
@@ -469,13 +471,42 @@ def trial(name, temp, iso_lock):
     desktop(machine, target, temp, code, iso_lock)
 
 
+def execute(args, work):
+    current = STORE / "current"
+    if not current.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", os.readlink(current)):
+        raise ValueError("Run ./try.py to install a test disk first.")
+    base = STORE / os.readlink(current)
+    if not installed(base):
+        raise ValueError("The current test disk is unavailable.")
+    for name in ("vars.fd", "key", "known_hosts"):
+        shutil.copy2(base / name, work / name)
+    run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+        "-b", base / "disk.qcow2", work / "disk.qcow2")
+    command = [*qemu(firmware()[0]), "-display", "none", "-device", "virtio-vga",
+               "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:0-:22", "-qmp", "stdio"]
+    with subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as guest:
+        try:
+            ssh = check_boot(guest, work)
+            return subprocess.run([*ssh, shlex.join(args)], cwd=work).returncode
+        finally:
+            if guest.poll() is None:
+                guest.terminate()
+                try:
+                    guest.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    guest.kill()
+                    guest.wait()
+
+
 def main(args):
     if args in (["--help"], ["-h"]):
         print(HELP)
         return
     os.umask(0o077)
     os.environ["PATH"] += os.pathsep + str(PROJECT / ".local/tools/bin")
-    if len(args) > 1:
+    remote = args[:2] == ["exec", "--"] and len(args) > 2
+    if not remote and (len(args) > 1 or args == ["exec"]):
         raise ValueError(HELP)
     STORE.mkdir(exist_ok=True)
     lock = os.open(STORE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -487,6 +518,9 @@ def main(args):
         for old in STORE.iterdir():
             if old.name.startswith(".try-") and old.is_dir() and not old.is_symlink():
                 shutil.rmtree(old)
+        if remote:
+            with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
+                return execute(args[2:], Path(folder))
         with iso.locked() as iso_lock:
             name = iso.select(args[0] if args else None)
             with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
@@ -502,7 +536,7 @@ def stop(signum, frame):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
     try:
-        main(sys.argv[1:])
+        sys.exit(main(sys.argv[1:]))
     except (
         OSError,
         ValueError,

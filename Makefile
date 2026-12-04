@@ -1,14 +1,14 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
-CPPFLAGS += -D_GNU_SOURCE $(shell pkg-config --cflags json-c)
+CPPFLAGS += -D_GNU_SOURCE $(shell pkg-config --cflags json-c libalpm)
 CFLAGS += -std=c17 -Wall -Wextra -Wpedantic
-LDLIBS += $(shell pkg-config --libs json-c)
+LDLIBS += $(shell pkg-config --libs json-c libalpm)
 
-objects = anser.o profile.o dictionary.o util.o
+objects = anser.o profile.o dictionary.o packages.o util.o
 system = helpers/system
 modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py agent_install.py neovim.py branding.py firefox_desktop.py)
 modules += $(system)/desktop_icons.py $(system)/desktop_icons_backport.py
-scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py apply-profile.sh install-packages.sh handle-system.py)
+scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py install-packages.sh handle-system.py)
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 assets += $(system)/desktop-icons-4.5.patch
 archive = .local/cache/runtime.tar
@@ -16,26 +16,39 @@ local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.x
 xpi_manifest = .local/cache/firefox-addons.sha256
 
 .DELETE_ON_ERROR:
-.PHONY: all install install-runtime FORCE
+.PHONY: all install update install-runtime install-machine test FORCE
 all: $(archive)
 
 anser: $(objects)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+test: anser
+	python3 -B -m unittest discover -s test -p '*.py'
+
 %.o: %.c anser.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 install-runtime: anser
-	install -Dm755 anser "$(DESTDIR)/usr/bin/anser"
+	install -CDm755 anser "$(DESTDIR)/usr/bin/anser"
 	install -d "$(DESTDIR)/usr/lib/anser" "$(DESTDIR)/usr/share/anser/branding"
-	install -m644 $(modules) "$(DESTDIR)/usr/lib/anser/"
-	install -m755 $(scripts) "$(DESTDIR)/usr/lib/anser/"
-	install -m644 $(assets) "$(DESTDIR)/usr/share/anser/"
-	install -m644 logo.png logo.txt "$(DESTDIR)/usr/share/anser/branding/"
-	install -Dm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
-	if test -n "$(local_xpis)"; then install -m644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
+	install -Cm644 $(modules) "$(DESTDIR)/usr/lib/anser/"
+	install -Cm755 $(scripts) "$(DESTDIR)/usr/lib/anser/"
+	install -Cm644 $(assets) root.profile.asr "$(DESTDIR)/usr/share/anser/"
+	install -Cm644 logo.png logo.txt "$(DESTDIR)/usr/share/anser/branding/"
+	install -CDm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
+	if test -n "$(local_xpis)"; then install -Cm644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
 
-install: install-runtime
+install update:
+	@if test -z "$(DESTDIR)" && test "$$(id -u)" -ne 0; then \
+		printf '%s\n' 'WARNING: system components require root privileges.' >&2; \
+		exit 0; \
+	fi; \
+	if test "$@" = update && ! test -x "$(DESTDIR)/usr/bin/anser"; then \
+		printf '%s\n' 'Anser is missing. Run make install first.' >&2; exit 1; \
+	fi; \
+	$(MAKE) --no-print-directory install-machine
+
+install-machine: install-runtime
 	@set -e; for parent in "$(DESTDIR)/etc" "$(DESTDIR)/var/lib"; do \
 		if test -d "$$parent/anserize" && ! test -e "$$parent/anser"; then ( \
 			stage=$$(mktemp -d "$$parent/.anser-XXXXXX"); \
@@ -45,7 +58,12 @@ install: install-runtime
 		); fi; \
 	done
 	install -d "$(DESTDIR)/etc/anser" "$(DESTDIR)/var/lib/anser"
-	@test -e "$(DESTDIR)/etc/anser/profile.asr" || install -m644 profile.asr "$(DESTDIR)/etc/anser/"
+	@set -e; dir="$(DESTDIR)/etc/anser"; \
+	if ! test -e "$$dir/root.profile.asr"; then \
+		source=root.profile.asr; \
+		if test -f "$$dir/profile.asr"; then source="$$dir/profile.asr"; fi; \
+		install -m644 "$$source" "$$dir/root.profile.asr"; \
+	fi
 
 $(xpi_manifest): FORCE
 	@mkdir -p "$(@D)"
@@ -53,7 +71,7 @@ $(xpi_manifest): FORCE
 		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
 		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
 
-$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) logo.png logo.txt Makefile
+$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) logo.png logo.txt root.profile.asr Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \

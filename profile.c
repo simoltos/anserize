@@ -9,6 +9,7 @@
 
 struct parser {
     const char *file;
+    const char *contents;
     const char *next;
     unsigned line, column;
     json_object *assignments;
@@ -208,7 +209,9 @@ static void statements(struct parser *parser, const char *prefix, unsigned depth
             if (!strncmp(path, FIREFOX_PROFILES ".", sizeof FIREFOX_PROFILES) && parts != 5)
                 syntax(parser, "Set the addons list for this Firefox profile.");
             expect(parser, '=');
+            space(parser);
             json_object *data = value(parser);
+            const char *end = parser->next;
             expect(parser, ';');
             json_object *earlier = get(parser->assignments, path);
             if (earlier)
@@ -217,6 +220,8 @@ static void statements(struct parser *parser, const char *prefix, unsigned depth
             json_object *assignment = json_object_new_object();
             json_object_object_add(assignment, "line", json_object_new_int64(line));
             json_object_object_add(assignment, "value", data);
+            if (!strcmp(path, "packages.install"))
+                json_object_object_add(assignment, "end", json_object_new_int64(end - parser->contents));
             json_object_object_add(parser->assignments, path, assignment);
         }
         space(parser);
@@ -227,12 +232,27 @@ json_object *parse_asr(const char *path, const char *contents)
 {
     if (!ends_with(path, ".asr"))
         fatal("Use an .asr profile: %s", path);
-    struct parser parser = {path, contents, 1, 1, json_object_new_object(), defaults()};
+    struct parser parser = {path, contents, contents, 1, 1, json_object_new_object(), defaults()};
     statements(&parser, NULL, 0, 0);
     if (*parser.next)
         syntax(&parser, "Unexpected '}'.");
     json_object_put(parser.dictionary);
     return parser.assignments;
+}
+
+const char *with_package(const char *contents, json_object *options, const char *name)
+{
+    json_object *entry = get(options, "packages.install");
+    if (!entry)
+        return strf("%s%s\npackages.install = [\"%s\"];\n", contents,
+                    *contents && !ends_with(contents, "\n") ? "\n" : "", name);
+    json_object *items = get(entry, "value");
+    size_t count = json_object_array_length(items);
+    for (size_t i = 0; i < count; i++)
+        if (!strcmp(json_object_get_string(json_object_array_get_idx(items, i)), name))
+            return contents;
+    int offset = json_object_get_int(get(entry, "end")) - 1;
+    return strf("%.*s%s\"%s\"%s", offset, contents, count ? ", " : "", name, contents + offset);
 }
 
 json_object *read_asr(const char *path)

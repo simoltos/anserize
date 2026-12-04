@@ -1,0 +1,681 @@
+#include "anser.h"
+
+#include <alpm.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <sched.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define CONFIG "/etc/pacman.conf"
+
+struct package_config {
+    json_object *sections;
+    json_object *options;
+    const char *root;
+    const char *dbpath;
+};
+
+struct transaction {
+    alpm_handle_t *handle;
+    json_object *options;
+    bool committing;
+    bool commit_failed;
+    const char *staged_catalogs;
+    const char *active_catalogs;
+};
+
+static size_t count(json_object *array)
+{
+    return array ? json_object_array_length(array) : 0;
+}
+
+static void check_alpm(alpm_handle_t *handle, int rc, const char *action)
+{
+    if (rc < 0)
+        fatal("%s: %s", action, alpm_strerror(alpm_errno(handle)));
+}
+
+static json_object *config_section(json_object *sections, const char *name)
+{
+    json_object *section = json_object_new_object();
+    json_object_object_add(sections, name, section);
+    return section;
+}
+
+static const char *option(json_object *options, const char *name)
+{
+    json_object *values = get(options, name);
+    return count(values) ? json_object_get_string(json_object_array_get_idx(values, 0)) : NULL;
+}
+
+static struct package_config read_config(const char *path)
+{
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC) < 0)
+        system_error("Cannot open a pipe for", "pacman-conf");
+    pid_t pid = fork();
+    if (pid < 0)
+        system_error("Cannot start", "pacman-conf");
+    if (!pid) {
+        if (dup2(channel[1], STDOUT_FILENO) < 0)
+            _exit(126);
+        execl("/usr/bin/pacman-conf", "pacman-conf", "--config", path, (char *)NULL);
+        _exit(127);
+    }
+    close(channel[1]);
+    FILE *stream = fdopen(channel[0], "r");
+    if (!stream)
+        system_error("Cannot read", "pacman-conf");
+    char *text = read_stream(stream, path);
+    fclose(stream);
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            system_error("Cannot wait for", "pacman-conf");
+    if (!WIFEXITED(status) || WEXITSTATUS(status))
+        fatal("Cannot read package configuration %s.", path);
+
+    json_object *sections = json_object_new_object(), *section = NULL;
+    char *cursor = text, *line;
+    while ((line = strsep(&cursor, "\n"))) {
+        size_t length = strlen(line);
+        if (!length)
+            continue;
+        if (line[0] == '[' && line[length - 1] == ']') {
+            line[length - 1] = '\0';
+            section = config_section(sections, line + 1);
+            continue;
+        }
+        if (!section)
+            fatal("Missing section in package configuration %s.", path);
+        char *value = strstr(line, " = ");
+        if (value) {
+            *value = '\0';
+            value += 3;
+        }
+        json_object *values = get(section, line);
+        if (!values) {
+            values = json_object_new_array();
+            json_object_object_add(section, line, values);
+        }
+        if (value)
+            json_object_array_add(values, json_object_new_string(value));
+    }
+    json_object *options = get(sections, "options");
+    const char *root = option(options, "RootDir");
+    const char *dbpath = option(options, "DBPath");
+    if (!root || !dbpath)
+        fatal("Missing RootDir or DBPath in %s.", path);
+    return (struct package_config){sections, options, strf("%s", root), strf("%s", dbpath)};
+}
+
+static int signatures(json_object *values, int inherited)
+{
+    if (!values)
+        return inherited;
+    int level = inherited;
+    for (size_t i = 0; i < count(values); i++) {
+        const char *rule = json_object_get_string(json_object_array_get_idx(values, i));
+        bool pkg = strncmp(rule, "Database", 8) != 0;
+        bool db = strncmp(rule, "Package", 7) != 0;
+        if (!pkg) rule += 8;
+        if (!db) rule += 7;
+        int check = (pkg ? ALPM_SIG_PACKAGE : 0) | (db ? ALPM_SIG_DATABASE : 0);
+        int optional = (pkg ? ALPM_SIG_PACKAGE_OPTIONAL : 0) | (db ? ALPM_SIG_DATABASE_OPTIONAL : 0);
+        int trust = (pkg ? ALPM_SIG_PACKAGE_MARGINAL_OK | ALPM_SIG_PACKAGE_UNKNOWN_OK : 0) |
+                    (db ? ALPM_SIG_DATABASE_MARGINAL_OK | ALPM_SIG_DATABASE_UNKNOWN_OK : 0);
+        if (!strcmp(rule, "Required")) level = (level | check) & ~optional;
+        else if (!strcmp(rule, "Optional")) level |= check | optional;
+        else if (!strcmp(rule, "Never")) level &= ~(check | optional);
+        else if (!strcmp(rule, "TrustedOnly")) level &= ~trust;
+        else if (!strcmp(rule, "TrustAll")) level |= trust;
+        else fatal("Unknown package signature directive %s.", rule);
+    }
+    return level;
+}
+
+static int usage_bits(json_object *values)
+{
+    if (!values)
+        return ALPM_DB_USAGE_ALL;
+    int usage = 0;
+    for (size_t i = 0; i < count(values); i++) {
+        const char *name = json_object_get_string(json_object_array_get_idx(values, i));
+        if (!strcmp(name, "All")) return ALPM_DB_USAGE_ALL;
+        if (!strcmp(name, "Sync")) usage |= ALPM_DB_USAGE_SYNC;
+        if (!strcmp(name, "Search")) usage |= ALPM_DB_USAGE_SEARCH;
+        if (!strcmp(name, "Install")) usage |= ALPM_DB_USAGE_INSTALL;
+        if (!strcmp(name, "Upgrade")) usage |= ALPM_DB_USAGE_UPGRADE;
+    }
+    return usage;
+}
+
+static void records(alpm_handle_t *handle, json_object *options, const char *key,
+                    int (*add)(alpm_handle_t *, const char *))
+{
+    json_object *values = get(options, key);
+    for (size_t i = 0; i < count(values); i++)
+        check_alpm(handle, add(handle, json_object_get_string(json_object_array_get_idx(values, i))), key);
+}
+
+static void log_message(void *ctx, alpm_loglevel_t level, const char *format, va_list args)
+{
+    struct transaction *transaction = ctx;
+    if (level & (ALPM_LOG_ERROR | ALPM_LOG_WARNING))
+        vfprintf(stderr, format, args);
+    if ((level & ALPM_LOG_ERROR) && transaction->committing)
+        transaction->commit_failed = true;
+}
+
+static void event(void *ctx, alpm_event_t *event)
+{
+    (void)ctx;
+    if (event->type == ALPM_EVENT_SCRIPTLET_INFO)
+        fputs(event->scriptlet_info.line, stderr);
+}
+
+static void question(void *ctx, alpm_question_t *question)
+{
+    (void)ctx;
+    /* Select the first provider in repository order; keep requested packages and trust settings. */
+    question->any.answer = 0;
+    if (question->type == ALPM_QUESTION_CORRUPTED_PKG)
+        question->corrupted.remove = 1;
+}
+
+static alpm_handle_t *open_database(struct package_config settings, const char *dbpath, bool repos,
+                                    struct transaction *transaction)
+{
+    alpm_errno_t error;
+    alpm_handle_t *handle = alpm_initialize(settings.root, dbpath, &error);
+    if (!handle)
+        fatal("Cannot read the installed package database at %s: %s", dbpath, alpm_strerror(error));
+    check_alpm(handle, alpm_db_get_valid(alpm_get_localdb(handle)), "Cannot read the installed package database");
+    if (!repos)
+        return handle;
+    json_object *options = settings.options;
+    transaction->handle = handle;
+    transaction->options = options;
+    check_alpm(handle, alpm_option_set_logcb(handle, log_message, transaction), "Set package logger");
+    check_alpm(handle, alpm_option_set_eventcb(handle, event, transaction), "Set package event handler");
+    check_alpm(handle, alpm_option_set_questioncb(handle, question, transaction), "Set package policy");
+    if (option(options, "XferCommand"))
+        fatal("The configured external package downloader is unsupported.");
+    check_alpm(handle, alpm_option_set_gpgdir(handle, option(options, "GPGDir")), "Set GPGDir");
+    check_alpm(handle, alpm_option_set_logfile(handle, option(options, "LogFile")), "Set LogFile");
+    records(handle, options, "CacheDir", alpm_option_add_cachedir);
+    records(handle, options, "HookDir", alpm_option_add_hookdir);
+    records(handle, options, "Architecture", alpm_option_add_architecture);
+    records(handle, options, "NoUpgrade", alpm_option_add_noupgrade);
+    records(handle, options, "NoExtract", alpm_option_add_noextract);
+    records(handle, options, "IgnorePkg", alpm_option_add_ignorepkg);
+    records(handle, options, "IgnoreGroup", alpm_option_add_ignoregroup);
+    check_alpm(handle, alpm_option_set_checkspace(handle, get(options, "CheckSpace") != NULL), "Set CheckSpace");
+    if (option(options, "DownloadUser"))
+        check_alpm(handle, alpm_option_set_sandboxuser(handle, option(options, "DownloadUser")), "Set DownloadUser");
+    if (get(options, "DisableDownloadTimeout"))
+        check_alpm(handle, alpm_option_set_disable_dl_timeout(handle, 1), "Set DisableDownloadTimeout");
+    if (get(options, "DisableSandbox") || get(options, "DisableSandboxFilesystem"))
+        check_alpm(handle, alpm_option_set_disable_sandbox_filesystem(handle, 1), "Set DisableSandboxFilesystem");
+    if (get(options, "DisableSandbox") || get(options, "DisableSandboxSyscalls"))
+        check_alpm(handle, alpm_option_set_disable_sandbox_syscalls(handle, 1), "Set DisableSandboxSyscalls");
+    if (option(options, "ParallelDownloads"))
+        check_alpm(handle, alpm_option_set_parallel_downloads(handle,
+                   (unsigned)strtoul(option(options, "ParallelDownloads"), NULL, 10)), "Set ParallelDownloads");
+    int sig = signatures(get(options, "SigLevel"), ALPM_SIG_PACKAGE | ALPM_SIG_DATABASE | ALPM_SIG_DATABASE_OPTIONAL);
+    check_alpm(handle, alpm_option_set_default_siglevel(handle, sig), "Set SigLevel");
+    json_object_object_foreach(settings.sections, name, repo) {
+        if (!strcmp(name, "options"))
+            continue;
+        alpm_db_t *db = alpm_register_syncdb(handle, name, signatures(get(repo, "SigLevel"), sig));
+        check_alpm(handle, db ? 0 : -1, "Register repository");
+        check_alpm(handle, alpm_db_set_usage(db, usage_bits(get(repo, "Usage"))), "Set repository usage");
+        json_object *servers = get(repo, "Server");
+        for (size_t i = 0; i < count(servers); i++)
+            check_alpm(handle, alpm_db_add_server(db, json_object_get_string(json_object_array_get_idx(servers, i))),
+                       "Add a repository mirror");
+        json_object *caches = get(repo, "CacheServer");
+        for (size_t i = 0; i < count(caches); i++)
+            check_alpm(handle, alpm_db_add_cache_server(db, json_object_get_string(json_object_array_get_idx(caches, i))),
+                       "Add a package cache server");
+    }
+    return handle;
+}
+
+static alpm_list_t *installed_packages(alpm_handle_t *handle)
+{
+    alpm_list_t *packages = alpm_db_get_pkgcache(alpm_get_localdb(handle));
+    if (!packages && alpm_errno(handle) != ALPM_ERR_OK)
+        check_alpm(handle, -1, "Cannot read the installed package database");
+    return packages;
+}
+
+static bool complete_record(alpm_handle_t *handle, alpm_pkg_t *package)
+{
+    const char *entry = strf("%s/local/%s-%s", alpm_option_get_dbpath(handle),
+                            alpm_pkg_get_name(package), alpm_pkg_get_version(package));
+    return regular(strf("%s/desc", entry), NULL) && regular(strf("%s/files", entry), NULL);
+}
+
+json_object *package_inventory(const char *config)
+{
+    struct package_config settings = read_config(config ? config : CONFIG);
+    alpm_handle_t *handle = open_database(settings, settings.dbpath, false, NULL);
+    json_object *result = json_object_new_object();
+    for (alpm_list_t *item = installed_packages(handle); item; item = item->next) {
+        alpm_pkg_t *pkg = item->data;
+        if (!complete_record(handle, pkg))
+            fatal("Incomplete installed package database record for %s.", alpm_pkg_get_name(pkg));
+        put_string(result, alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg));
+    }
+    alpm_release(handle);
+    json_object_put(settings.sections);
+    return result;
+}
+
+static alpm_pkg_t *repo_package(alpm_handle_t *handle, const char *name)
+{
+    for (alpm_list_t *item = alpm_get_syncdbs(handle); item; item = item->next) {
+        alpm_db_t *db = item->data;
+        int usage = 0;
+        alpm_db_get_usage(db, &usage);
+        if (!(usage & ALPM_DB_USAGE_INSTALL))
+            continue;
+        alpm_pkg_t *pkg = alpm_db_get_pkg(db, name);
+        if (pkg)
+            return pkg;
+    }
+    return NULL;
+}
+
+static bool contains(json_object *items, const char *name)
+{
+    for (size_t i = 0; i < count(items); i++)
+        if (!strcmp(name, json_object_get_string(json_object_array_get_idx(items, i))))
+            return true;
+    return false;
+}
+
+static int lock_transaction(alpm_handle_t *handle)
+{
+    for (unsigned attempt = 0;; attempt++) {
+        if (alpm_trans_init(handle, ALPM_TRANS_FLAG_NEEDED) == 0)
+            return 0;
+        if (alpm_errno(handle) != ALPM_ERR_HANDLE_LOCK || attempt == 5)
+            return -1;
+        usleep(100000U << attempt);
+    }
+}
+
+static void report_transaction_error(alpm_errno_t error, alpm_list_t *details)
+{
+    for (alpm_list_t *item = details; item; item = item->next) {
+        if (error == ALPM_ERR_UNSATISFIED_DEPS) {
+            alpm_depmissing_t *miss = item->data;
+            char *dependency = alpm_dep_compute_string(miss->depend);
+            fprintf(stderr, "%s requires %s.\n", miss->target, dependency);
+            free(dependency);
+            alpm_depmissing_free(miss);
+        } else if (error == ALPM_ERR_CONFLICTING_DEPS) {
+            alpm_conflict_t *conflict = item->data;
+            fprintf(stderr, "%s conflicts with %s.\n", alpm_pkg_get_name(conflict->package1),
+                    alpm_pkg_get_name(conflict->package2));
+            alpm_conflict_free(conflict);
+        } else if (error == ALPM_ERR_FILE_CONFLICTS) {
+            alpm_fileconflict_t *conflict = item->data;
+            fprintf(stderr, "%s conflicts with %s.\n", conflict->target, conflict->file);
+            alpm_fileconflict_free(conflict);
+        } else if (error == ALPM_ERR_PKG_INVALID || error == ALPM_ERR_PKG_INVALID_SIG ||
+                   error == ALPM_ERR_PKG_INVALID_CHECKSUM || error == ALPM_ERR_PKG_INVALID_ARCH) {
+            fprintf(stderr, "Rejected package %s.\n", (char *)item->data);
+            free(item->data);
+        }
+    }
+    alpm_list_free(details);
+    fprintf(stderr, "Package transaction: %s.\n", alpm_strerror(error));
+}
+
+static bool run_system(const char *path, char *const argv[])
+{
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0)
+        system_error("Cannot start", path);
+    if (!pid) {
+        execv(path, argv);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            system_error("Cannot wait for", path);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static bool reboot_package(alpm_pkg_t *pkg)
+{
+    const char *name = alpm_pkg_get_name(pkg);
+    /* A sync package has no file list until libalpm loads its archive. */
+    return !strcmp(name, "linux") || !strcmp(name, "linux-lts") ||
+           !strcmp(name, "linux-omarchy") || !strcmp(name, "linux-zen") ||
+           !strcmp(name, "linux-hardened") || !strcmp(name, "intel-ucode") ||
+           !strcmp(name, "amd-ucode");
+}
+
+enum result { SUCCESS, RETRY, STOP };
+
+static enum result transact(struct transaction *worker, json_object *packages, bool full, bool image,
+                            bool last_attempt)
+{
+    alpm_handle_t *handle = worker->handle;
+    alpm_db_t *local = alpm_get_localdb(handle);
+    json_object *wanted = get(packages, "install"), *removed = get(packages, "remove");
+    json_object *pinned = get(packages, "pinned_files");
+    if (lock_transaction(handle) < 0) {
+        report_transaction_error(alpm_errno(handle), NULL);
+        return STOP;
+    }
+    enum result result = STOP;
+    alpm_errno_t error = ALPM_ERR_OK;
+    alpm_list_t *details = NULL;
+    bool boot = false, upgrading = false;
+
+    for (size_t i = 0; i < count(removed); i++) {
+        const char *name = json_object_get_string(json_object_array_get_idx(removed, i));
+        alpm_pkg_t *pkg = alpm_db_get_pkg(local, name);
+        if (!pkg)
+            continue;
+        if (contains(get(worker->options, "HoldPkg"), name)) {
+            fprintf(stderr, "Package %s is held by the system configuration.\n", name);
+            goto done;
+        }
+        if (alpm_remove_pkg(handle, pkg) < 0)
+            goto failed;
+        boot |= reboot_package(pkg);
+    }
+    for (size_t i = 0; i < count(pinned); i++) {
+        const char *file = json_object_get_string(json_object_array_get_idx(pinned, i));
+        alpm_pkg_t *pkg = NULL;
+        if (alpm_pkg_load(handle, file, 1, ALPM_SIG_PACKAGE, &pkg) < 0)
+            goto failed;
+        const char *name = alpm_pkg_get_name(pkg);
+        if (!contains(wanted, name) || alpm_add_pkg(handle, pkg) < 0) {
+            error = alpm_errno(handle);
+            alpm_pkg_free(pkg);
+            goto done;
+        }
+    }
+    for (size_t i = 0; i < count(wanted); i++) {
+        const char *name = json_object_get_string(json_object_array_get_idx(wanted, i));
+        if (alpm_db_get_pkg(local, name) || alpm_pkg_find(alpm_trans_get_add(handle), name))
+            continue;
+        alpm_pkg_t *pkg = repo_package(handle, name);
+        if (!pkg) {
+            if (last_attempt)
+                fprintf(stderr, "Package %s is unavailable from the configured repositories.\n", name);
+            result = RETRY;
+            goto done;
+        }
+        if (alpm_pkg_should_ignore(handle, pkg)) {
+            fprintf(stderr, "Package %s is ignored by the system configuration.\n", name);
+            goto done;
+        }
+        if (alpm_add_pkg(handle, pkg) < 0)
+            goto failed;
+    }
+    if (full && alpm_sync_sysupgrade(handle, 0) < 0)
+        goto failed;
+    if (alpm_trans_prepare(handle, &details) < 0)
+        goto failed;
+    for (alpm_list_t *item = alpm_trans_get_remove(handle); item; item = item->next) {
+        if (!contains(removed, alpm_pkg_get_name(item->data))) {
+            fprintf(stderr, "The transaction would remove %s.\n", alpm_pkg_get_name(item->data));
+            goto done;
+        }
+    }
+    for (alpm_list_t *item = alpm_trans_get_add(handle); item; item = item->next) {
+        alpm_pkg_t *pkg = item->data;
+        alpm_pkg_t *old = alpm_db_get_pkg(local, alpm_pkg_get_name(pkg));
+        if (old && strcmp(alpm_pkg_get_version(old), alpm_pkg_get_version(pkg)) &&
+            alpm_pkg_get_origin(pkg) != ALPM_PKG_FROM_FILE)
+            upgrading = true;
+        boot |= reboot_package(pkg);
+    }
+    if (upgrading && !full && !image) {
+        result = RETRY;
+        goto done;
+    }
+    if (alpm_trans_get_add(handle) || alpm_trans_get_remove(handle)) {
+        if (upgrading && !image &&
+            !run_system("/usr/bin/omarchy", (char *const[]){"omarchy", "snapshot", "create", NULL})) {
+            fputs("Cannot create the system snapshot for the package upgrade.\n", stderr);
+            goto done;
+        }
+        worker->committing = true;
+        int committed = alpm_trans_commit(handle, &details);
+        worker->committing = false;
+        if (committed < 0)
+            goto failed;
+        if (worker->commit_failed) {
+            fputs("The package transaction logged an error while committing files or running hooks.\n", stderr);
+            goto done;
+        }
+        if (boot && !image)
+            fputs("SYSTEM REBOOT REQUIRED: boot files changed in the package transaction.\n", stderr);
+    }
+    for (size_t i = 0; i < count(wanted); i++) {
+        const char *name = json_object_get_string(json_object_array_get_idx(wanted, i));
+        alpm_pkg_t *pkg = alpm_db_get_pkg(local, name);
+        if (!pkg || !complete_record(handle, pkg)) {
+            fprintf(stderr, "Package %s has no complete record after the transaction.\n", name);
+            goto done;
+        }
+        if (alpm_pkg_get_reason(pkg) != ALPM_PKG_REASON_EXPLICIT &&
+            alpm_pkg_set_reason(pkg, ALPM_PKG_REASON_EXPLICIT) < 0)
+            goto failed;
+    }
+    result = SUCCESS;
+    goto done;
+
+failed:
+    error = alpm_errno(handle);
+    if (error == ALPM_ERR_UNSATISFIED_DEPS || error == ALPM_ERR_RETRIEVE ||
+        error == ALPM_ERR_DB_NOT_FOUND || error == ALPM_ERR_LIBCURL ||
+        error == ALPM_ERR_PKG_INVALID_CHECKSUM || error == ALPM_ERR_PKG_INVALID_SIG ||
+        error == ALPM_ERR_PKG_MISSING_SIG)
+        result = RETRY;
+done:
+    if (error != ALPM_ERR_OK)
+        report_transaction_error(error, details);
+    if (worker->staged_catalogs) {
+        if (umount(worker->active_catalogs) < 0)
+            system_error("Cannot unmount the staged package catalogs at", worker->active_catalogs);
+        if (result == SUCCESS) {
+            sync_dir(worker->staged_catalogs);
+            if (renameat2(AT_FDCWD, worker->staged_catalogs, AT_FDCWD, worker->active_catalogs, RENAME_EXCHANGE) < 0)
+                system_error("Cannot publish the package catalogs in", worker->active_catalogs);
+            sync_dir(alpm_option_get_dbpath(handle));
+        }
+    }
+    check_alpm(handle, alpm_trans_release(handle), "Release the package database");
+    return result;
+}
+
+static int delete_work_file(const char *path, const struct stat *info, int type, struct FTW *walk)
+{
+    (void)info;
+    (void)type;
+    (void)walk;
+    return remove(path);
+}
+
+static enum result apply_staged_catalogs(struct package_config settings, json_object *packages,
+                                         const char *staged, const char *current)
+{
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0)
+        system_error("Cannot start", "the aligned transaction");
+    if (!pid) {
+        if (unshare(CLONE_NEWNS) < 0 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0 ||
+            mount(staged, current, NULL, MS_BIND, NULL) < 0)
+            system_error("Cannot use the verified package catalogs at", current);
+        struct transaction worker = {.staged_catalogs = staged, .active_catalogs = current};
+        alpm_handle_t *handle = open_database(settings, settings.dbpath, true, &worker);
+        enum result result = transact(&worker, packages, true, false, true);
+        alpm_release(handle);
+        fflush(NULL);
+        _exit(result == SUCCESS ? 0 : 1);
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            system_error("Cannot wait for", "the aligned transaction");
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? SUCCESS : STOP;
+}
+
+static enum result refresh_and_align(struct package_config settings, json_object *packages)
+{
+    char *work = strf("%s/.anser-sync-XXXXXX", settings.dbpath);
+    if (!mkdtemp(work))
+        system_error("Cannot stage the package catalogs in", settings.dbpath);
+    if (chmod(work, 0755) < 0)
+        system_error("Cannot stage the package database in", work);
+    const char *staged = strf("%s/sync", work);
+    const char *current = strf("%s/sync", settings.dbpath);
+    if (mkdir(staged, 0755) < 0)
+        system_error("Cannot stage catalogs in", work);
+    json_object_object_foreach(settings.sections, name, repo) {
+        if (!strcmp(name, "options"))
+            continue;
+        bool sync = usage_bits(get(repo, "Usage")) & ALPM_DB_USAGE_SYNC;
+        const char *files[] = {".files", ".files.sig", ".db", ".db.sig"};
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+            if (i >= 2 && sync)
+                continue;
+            const char *source = strf("%s/%s%s", current, name, files[i]);
+            if (access(source, R_OK) == 0 &&
+                link(source, strf("%s/%s%s", staged, name, files[i])) < 0)
+                system_error("Cannot reference", source);
+        }
+    }
+    struct transaction trial = {0};
+    alpm_handle_t *handle = open_database(settings, work, true, &trial);
+    bool valid = true;
+    if (alpm_db_update(handle, alpm_get_syncdbs(handle), 1) < 0)
+        valid = false;
+    if (!valid)
+        report_transaction_error(alpm_errno(handle), NULL);
+    else
+        for (alpm_list_t *item = alpm_get_syncdbs(handle); item; item = item->next) {
+            if (alpm_db_get_valid(item->data) < 0) {
+                fprintf(stderr, "Cannot verify repository %s.\n", alpm_db_get_name(item->data));
+                valid = false;
+            }
+        }
+    alpm_release(handle);
+    enum result result = STOP;
+    if (valid) {
+        if (mkdir(current, 0755) < 0 && errno != EEXIST)
+            system_error("Cannot create", current);
+        result = apply_staged_catalogs(settings, packages, staged, current);
+    }
+    if (nftw(work, delete_work_file, 16, FTW_DEPTH | FTW_PHYS) < 0)
+        fprintf(stderr, "Cannot remove temporary package catalogs in %s.\n", work);
+    return result;
+}
+
+int reconcile_packages(json_object *packages, const char *config, bool refresh, bool image)
+{
+    if (geteuid())
+        fatal("Package changes require root privileges.");
+    struct package_config settings = read_config(config ? config : CONFIG);
+    struct transaction worker = {0};
+    alpm_handle_t *handle = open_database(settings, settings.dbpath, true, &worker);
+    enum result result = RETRY;
+    if (!refresh)
+        result = transact(&worker, packages, false, image, false);
+    if (result == RETRY && !image) {
+        /* libalpm removes a bad cached archive at our callback's request. */
+        result = transact(&worker, packages, false, false, false);
+    }
+    if (result == RETRY && refresh) {
+        alpm_list_t *repos = alpm_get_syncdbs(handle);
+        if (alpm_db_update(handle, repos, 0) < 0)
+            report_transaction_error(alpm_errno(handle), NULL);
+        else
+            result = transact(&worker, packages, false, image, true);
+    }
+    alpm_release(handle);
+    if (result == RETRY && !image)
+        result = refresh_and_align(settings, packages);
+    json_object_put(settings.sections);
+    return result == SUCCESS ? 0 : 1;
+}
+
+int package_command(int argc, char **argv)
+{
+    const char *action = argc > 0 ? argv[0] : "";
+    if (!strcmp(action, "inventory") && argc <= 2) {
+        json_object *packages = package_inventory(argc == 2 ? argv[1] : NULL);
+        puts(json_object_to_json_string_ext(packages, JSON_C_TO_STRING_PLAIN));
+        json_object_put(packages);
+        return 0;
+    }
+    if (!strcmp(action, "apply") && argc == 1) {
+        json_object *packages = parse_json(read_stream(stdin, "package request"));
+        if (!json_object_is_type(packages, json_type_object))
+            fatal("Invalid package request.");
+        int result = reconcile_packages(packages, NULL, false, false);
+        json_object_put(packages);
+        return result;
+    }
+    if (!strcmp(action, "image") && (argc == 2 || argc == 3)) {
+        json_object *packages = parse_json(read_file(argv[1]));
+        if (!json_object_is_type(packages, json_type_object))
+            fatal("Invalid image package request.");
+        int result = reconcile_packages(packages, argc == 3 ? argv[2] : NULL, true, true);
+        json_object_put(packages);
+        return result;
+    }
+    if (!strcmp(action, "cached") && argc == 3) {
+        json_object *packages = parse_json(read_file(argv[1]));
+        if (!json_object_is_type(packages, json_type_object))
+            fatal("Invalid image package request.");
+        int result = reconcile_packages(packages, argv[2], false, true);
+        json_object_put(packages);
+        return result;
+    }
+    if ((!strcmp(action, "owner") || !strcmp(action, "files")) && argc == 2) {
+        struct package_config settings = read_config(CONFIG);
+        alpm_handle_t *handle = open_database(settings, settings.dbpath, false, NULL);
+        int rc = 1;
+        if (!strcmp(action, "owner")) {
+            const char *path = argv[1] + (argv[1][0] == '/');
+            for (alpm_list_t *i = installed_packages(handle); i; i = i->next) {
+                if (alpm_filelist_contains(alpm_pkg_get_files(i->data), path)) {
+                    puts(alpm_pkg_get_name(i->data));
+                    rc = 0;
+                    break;
+                }
+            }
+        } else {
+            alpm_pkg_t *pkg = alpm_db_get_pkg(alpm_get_localdb(handle), argv[1]);
+            if (pkg) {
+                alpm_filelist_t *files = alpm_pkg_get_files(pkg);
+                for (size_t i = 0; i < files->count; i++)
+                    printf("/%s\n", files->files[i].name);
+                rc = 0;
+            }
+        }
+        alpm_release(handle);
+        json_object_put(settings.sections);
+        return rc;
+    }
+    fatal("Invalid package helper command.");
+}

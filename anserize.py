@@ -132,7 +132,7 @@ def snapshot_inputs(work, rebrand):
     run("make", "--no-print-directory", ".local/cache/runtime.tar", cwd=iso.PROJECT)
     files = {
         "runtime.tar": CACHE / "runtime.tar",
-        "profile.asr": iso.PROJECT / "profile.asr",
+        "root.profile.asr": iso.PROJECT / "root.profile.asr",
         "prepare-root.sh": HELPERS / "prepare-root.sh",
     }
     if rebrand:
@@ -157,7 +157,7 @@ def configure(base, raw, work, inputs, date):
     extract(base, BOOT + "/initramfs-linux-omarchy.img", initrd)
     settings = work / "input.iso"
     run("xorriso", "-as", "mkisofs", "-quiet", "-R", "-V", "ANSERIZE_INPUT", "-o", settings,
-        *(inputs / name for name in ("profile.asr", "runtime.tar", "prepare-root.sh")))
+        *(inputs / name for name in ("root.profile.asr", "runtime.tar", "prepare-root.sh")))
     uuid = "-".join([date[:4], *[date[n:n+2] for n in range(4, 16, 2)]])
     options = (f"archisobasedir=arch archisosearchuuid={uuid} copytoram=n console=ttyS0 quiet systemd.show_status=no "
                "systemd.mount-extra=/dev/disk/by-label/ANSERIZE_INPUT:/run/anserize-input:iso9660:ro "

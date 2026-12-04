@@ -40,6 +40,7 @@ static const struct application apps[] = {
     {"readest", "readest", "com.bilingify.readest.desktop", false, 0, ROLE(PDF) | ROLE(EPUB)},
     {"superwhisper", "superwhisper-bin", NULL, true, 0, 0},
     {"voxtype", "voxtype-bin", NULL, false, 0, 0},
+    {"qemu", "qemu-desktop", NULL, false, 0, 0},
 };
 
 struct webapp {
@@ -87,7 +88,7 @@ static const struct setting settings[] = {
     {"dictation.default", "\"superwhisper\"", "superwhisper voxtype"},
     {"agents.exclude", "[]", "grok grokbot"},
     {"agents.login_feedback", "false", NULL},
-    {"packages.extra", "[]", NULL},
+    {"packages.install", "[]", NULL},
 };
 
 static const char *const agents[] = {"claude", "codex"};
@@ -151,7 +152,7 @@ static bool match_word(const char *choices, const char *word)
     return false;
 }
 
-static bool package_name(const char *name)
+bool package_name(const char *name)
 {
     return *name && *name != '-' && *name != '.' &&
            strlen(name) <= 255 &&
@@ -279,7 +280,7 @@ static void validate_value(const char *file, int line, const char *name,
             if (has_string(seen, item))
                 fatal("%s:%d: Repeated value %s in %s.", file, line, item, name);
             add_name(seen, item);
-            if ((!strcmp(name, "packages.extra") && !package_name(item)) ||
+            if ((!strcmp(name, "packages.install") && !package_name(item)) ||
                 (!strcmp(name, "dock.pins") && !desktop_id(item)))
                 fatal("%s:%d: Invalid name %s in %s.", file, line, item, name);
         }
@@ -377,9 +378,11 @@ json_object *make_plan(json_object *overrides, const char *source)
         const char *key = app_key(app, "default");
         json_object *values = get(all, key);
         int line = assigned_line(overrides, key);
-        if (enabled && !app->present)
+        const char *enabled_key = app_key(app, "enable");
+        assign(plan, "package_apps", app->package, get(all, enabled_key));
+        if (enabled && (!app->present || assigned_line(overrides, enabled_key)))
             add_name(install, app->package);
-        if (!enabled && app->present) {
+        if (!enabled && (app->present || assigned_line(overrides, enabled_key))) {
             add_name(remove, app->package);
             add_name(launchers, app->desktop);
         }
@@ -440,6 +443,7 @@ json_object *make_plan(json_object *overrides, const char *source)
 
     bool with_neovim = app_enabled(all, "neovim");
     bool with_omarchy = with_neovim && json_object_get_boolean(get(all, "apps.neovim.omarchy"));
+    json_object_object_add(section(plan, "package_apps"), "omarchy-nvim", json_object_new_boolean(with_omarchy));
     if (!with_omarchy) {
         assign_bool(plan, "editor", "stock_neovim");
         if (with_neovim)
@@ -461,15 +465,15 @@ json_object *make_plan(json_object *overrides, const char *source)
             put_string(section(section(plan, "browser"), "firefox_sites"), "ChatGPT", "https://chatgpt.com");
     }
 
-    json_object *extras = get(all, "packages.extra");
+    json_object *extras = get(all, "packages.install");
     for (size_t i = 0; i < json_object_array_length(extras); i++) {
         const char *package = json_object_get_string(json_object_array_get_idx(extras, i));
         for (size_t j = 0; j < LENGTH(apps); j++)
             if (!strcmp(package, apps[j].package) && !app_enabled(all, apps[j].name))
                 fatal("%s:%d: Use apps.%s.enable to install %s.", source,
-                      assigned_line(overrides, "packages.extra"), apps[j].name, package);
+                      assigned_line(overrides, "packages.install"), apps[j].name, package);
         if (has_string(remove, package) || (!with_omarchy && !strcmp(package, "omarchy-nvim")))
-            fatal("%s:%d: %s is disabled by this profile.", source, assigned_line(overrides, "packages.extra"), package);
+            fatal("%s:%d: %s is disabled by this profile.", source, assigned_line(overrides, "packages.install"), package);
         add_name(install, package);
     }
 
