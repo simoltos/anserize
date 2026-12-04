@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -43,3 +44,19 @@ class PackageTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("package database", result.stderr)
         self.assertEqual(list(database.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Test inventory access as a desktop user.")
+    def test_inaccessible_package_record(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        entry = root / "local/cjson-1-1"
+        entry.mkdir(parents=True)
+        (entry.parent / "ALPM_DB_VERSION").write_bytes(Path("/var/lib/pacman/local/ALPM_DB_VERSION").read_bytes())
+        (entry / "desc").write_text("%NAME%\ncjson\n\n%VERSION%\n1-1\n\n")
+        (entry / "files").touch()
+        (entry / "desc").chmod(0)
+        config = root / "pacman.conf"
+        config.write_text(f"[options]\nDBPath = {root}\n")
+        result = self.run_anser("_packages", "inventory", config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unreadable package database record", result.stderr)

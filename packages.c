@@ -267,6 +267,16 @@ static alpm_handle_t *open_database(struct package_config settings, const char *
     return handle;
 }
 
+static bool complete_record(alpm_handle_t *handle, alpm_pkg_t *package)
+{
+    const char *entry = strf("%s/local/%s-%s", alpm_option_get_dbpath(handle),
+                            alpm_pkg_get_name(package), alpm_pkg_get_version(package));
+    const char *desc = strf("%s/desc", entry), *files = strf("%s/files", entry);
+    return regular(desc, NULL) && regular(files, NULL) &&
+           faccessat(AT_FDCWD, desc, R_OK, AT_EACCESS) == 0 &&
+           faccessat(AT_FDCWD, files, R_OK, AT_EACCESS) == 0;
+}
+
 static alpm_list_t *installed_packages(alpm_handle_t *handle)
 {
     alpm_db_t *local = alpm_get_localdb(handle);
@@ -296,6 +306,9 @@ static alpm_list_t *installed_packages(alpm_handle_t *handle)
     closedir(dir);
     if (entries != alpm_list_count(packages))
         fatal("Incomplete installed package database at %s.", path);
+    for (alpm_list_t *i = packages; i; i = i->next)
+        if (!complete_record(handle, i->data))
+            fatal("Incomplete or unreadable package database record for %s.", alpm_pkg_get_name(i->data));
     return packages;
 }
 
@@ -308,13 +321,6 @@ static void protect_pins(alpm_handle_t *handle, json_object *pins)
         /* A pinned archive can be added explicitly. A sync repo must never replace it by name. */
         check_alpm(handle, alpm_option_add_ignorepkg(handle, name), "Protect pinned package");
     }
-}
-
-static bool complete_record(alpm_handle_t *handle, alpm_pkg_t *package)
-{
-    const char *entry = strf("%s/local/%s-%s", alpm_option_get_dbpath(handle),
-                            alpm_pkg_get_name(package), alpm_pkg_get_version(package));
-    return regular(strf("%s/desc", entry), NULL) && regular(strf("%s/files", entry), NULL);
 }
 
 static char *manifest_digest(alpm_handle_t *handle, alpm_pkg_t *pkg)
@@ -336,8 +342,6 @@ json_object *package_inventory(const char *config)
     json_object *result = json_object_new_object();
     for (alpm_list_t *item = installed_packages(handle); item; item = item->next) {
         alpm_pkg_t *pkg = item->data;
-        if (!complete_record(handle, pkg))
-            fatal("Incomplete installed package database record for %s.", alpm_pkg_get_name(pkg));
         put_string(result, alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg));
     }
     alpm_release(handle);
@@ -925,6 +929,7 @@ int package_command(int argc, char **argv)
                 }
             }
         } else {
+            (void)installed_packages(handle);
             alpm_pkg_t *pkg = alpm_db_get_pkg(alpm_get_localdb(handle), argv[1]);
             if (pkg && !strcmp(action, "manifest")) {
                 char *hash = manifest_digest(handle, pkg);
