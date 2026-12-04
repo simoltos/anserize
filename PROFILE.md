@@ -1,37 +1,37 @@
 # Profile reference
 
-Anser reads settings from an `.asr` file. The defaults in this reference come from the Omarchy 4.5.0 x86_64 image.
+Anser reads one profile for the system and one for each participating desktop account. The dictionary defaults correspond to Omarchy 4.5.0 on x86_64.
 
-## Write a profile
+| Scope | Active file | Apply command |
+| --- | --- | --- |
+| System | `/etc/anser/root.profile.asr` | `sudo anser apply --system` |
+| User | `~/.config/anser/user.profile.asr` | `anser apply --user` |
 
-This complete profile enables Ghostty and sets its font size to 14 points.
+For example, put the package selection in the system profile.
+
+```text
+apps.ghostty.enable = true;
+packages.install = ["cjson"];
+```
+
+Put the terminal preference in the personal profile.
 
 ```text
 apps {
   ghostty {
-    enable = true;
     font_size_pt = 14;
   }
 }
 ```
 
-Dotted keys give the same result.
-
-```text
-apps.ghostty.enable = true;
-apps.ghostty.font_size_pt = 14;
-```
-
-Save either example as `my.asr` in the project directory. Run these commands in that directory.
+The dotted form `apps.ghostty.font_size_pt = 14;` has the same meaning. Validate files from the checkout with these commands.
 
 ```sh
-make anser
-./anser check my.asr
+./anser check --system root.profile.asr
+./anser check --user user.profile.asr
 ```
 
-The check reports errors in the syntax, values, or combination of settings. For ISO preparation, put your settings in `profile.asr` in the project directory.
-
-On the installed system, `anser check`, `anser diff`, and `sudo anser apply` read `/etc/anser/profile.asr`. To use another `.asr` file for one command, give its path as the last argument.
+Anser reports an option in the wrong scope with its file, line, and correct profile name. The commands `check`, `diff`, and `apply` also accept an ASR path after the scope option. An explicit path supplies the settings for that invocation. The `install` command writes to the active system profile.
 
 ## Syntax and defaults
 
@@ -41,17 +41,19 @@ On the installed system, `anser check`, `anser diff`, and `sudo anser apply` rea
 - Put a list of strings in square brackets. Separate the strings with commas. Each string in a list must be unique.
 - Start a comment with `#`. The comment ends at the end of the line.
 
-Anser uses its dictionary value for each key you omit. An empty profile selects the original settings. Run `./anser defaults` in the project directory to print the dictionary values.
+Run `./anser defaults` to print the dictionary values for both scopes. Applying a profile checks the actual configuration. Removing a preference restores its managed default on the next apply. For example, removing the Ghostty size setting selects 9 points, including after a manual edit.
 
-All options apply during ISO preparation. The sections below identify the values you can also change after installation. If you remove an assignment for an image-only option, prepare the ISO again to restore the original value.
+An account without a personal profile starts with Omarchy's defaults. Removing a previously applied personal profile restores its managed defaults on the next user apply. A privileged full apply discovers the local desktop accounts automatically.
 
-On the installed system, `anser diff` compares the profile with the last applied profile and checks for changes on the system. It marks a change that requires a new image with `(image preparation only)`. If any change has this mark, `anser apply` stops before it changes the system.
+## System packages and application roles
 
-## Applications and roles
+`packages.install` takes the names of explicitly requested repository packages. Its default is an empty list. Use lowercase ASCII letters, digits, or `@._+-`. A package name can have up to 255 bytes and cannot start with a period or hyphen.
 
-`apps.NAME.enable` is a boolean. It controls whether the application is present. After installation, you can change `apps.foot.enable`. Set the other application selections during ISO preparation.
+Anser resolves dependencies through libalpm. Only explicit requests enter the profile. Removing a list entry retains a package that was already installed when Anser adopted it. Anser requests removal of packages it installed when the profile releases them. The transaction must satisfy the dependencies of the remaining packages.
 
-`apps.NAME.default` takes the complete list of roles for that application. Set roles during ISO preparation. A dash in the table means that the application has no `default` key.
+`apps.NAME.enable` controls the presence of a known application. `apps.qemu.enable` selects `qemu-desktop`. `apps.voxtype.enable` selects `voxtype-bin`. Model selection is a separate setting. Anser checks the configured archive, signature, version, and installed manifest for the pinned Folio file manager.
+
+`apps.NAME.default` takes the complete list of roles for that application. A dash in the table means the application has no role setting.
 
 | Application | `enable` default | `default` in the original image | Accepted roles |
 | --- | --- | --- | --- |
@@ -66,6 +68,7 @@ On the installed system, `anser diff` compares the profile with the last applied
 | `neovim` | `true` | `["editor"]` | `editor`, `markdown` |
 | `obsidian` | `true` | `["markdown"]` | `markdown` |
 | `papers` | `true` | `[]` | `pdf` |
+| `qemu` | `false` | — | — |
 | `readest` | `false` | `[]` | `pdf`, `epub` |
 | `superwhisper` | `true` | — | — |
 | `voxtype` | `false` | — | — |
@@ -83,41 +86,38 @@ apps.firefox.default = ["browser", "pdf"];
 
 ### Application settings
 
-| Key | Accepted values | ISO default | Change after installation | Effect |
+| Key | Profile | Accepted values | Omarchy default | Effect |
 | --- | --- | --- | --- | --- |
-| `apps.ghostty.font_size_pt` | Integer from `1` to `2147483647` | `9` | Yes | Sets the font size in points. Enable Ghostty to change the value. |
-| `apps.neovim.omarchy` | Boolean | `true` | No | Uses the `omarchy-nvim` package and its LazyVim configuration when Neovim is enabled. Use `false` for stock Neovim. |
-| `apps.neovim.cmdline` | `"popup"`, `"bottom"` | `"popup"` | Yes | Selects where Neovim displays commands. Enable Neovim to change the value. An explicit `"popup"` requires the Omarchy configuration. Stock Neovim uses the bottom line. |
-| `apps.firefox.exclude_schemes` | `[]`, `["mailto"]` | `[]` | No | Removes Firefox as a handler for the listed URL schemes. Enable Firefox to change the value. |
-| `apps.firefox.addons` | List of add-on sources | `[]` | Yes | Selects extensions for the default Firefox profile. Enable Firefox first. |
-| `apps.firefox.profiles.NAME.addons` | List of add-on sources | `[]` | Yes | Selects extensions for the Firefox profile named `NAME`. Enable Firefox first. |
-| `apps.starship.compact` | Boolean | `false` | No | Uses the compact Starship prompt. |
-| `apps.voxtype.choose_model` | Boolean | `false` | No | Shows the model choices when you set up Voxtype. |
+| `apps.ghostty.font_size_pt` | User | Integer from `1` to `2147483647` | `9` | Set the font size in points. |
+| `apps.neovim.omarchy` | System | Boolean | `true` | Select Omarchy's Neovim configuration. Set `false` for stock Neovim. |
+| `apps.neovim.cmdline` | User | `"popup"`, `"bottom"` | `"popup"` | Position the command line in the Omarchy Neovim configuration. Stock Neovim uses the bottom line. |
+| `apps.firefox.exclude_schemes` | System | `[]`, `["mailto"]` | `[]` | Remove Firefox as a handler for these URL schemes. |
+| `apps.firefox.addons` | User | List of sources | `[]` | Select extensions for the account's default Firefox profile. |
+| `apps.firefox.profiles.NAME.addons` | User | List of sources | `[]` | Select extensions for the named Firefox profile. |
+| `apps.starship.compact` | User | Boolean | `false` | Select the compact Starship prompt. |
+| `apps.voxtype.choose_model` | System | Boolean | `false` | Show the model choices when setting up Voxtype. |
 
 ### Firefox extensions
 
-The main list applies to the default profile of each desktop user. A named profile receives its own list. Use the profile name shown in `about:profiles`. Put names with spaces or periods in double quotes.
+Use the name shown in `about:profiles`. Put names with spaces or periods in double quotes. This personal profile selects four extensions for the default profile and Copy URL for `lavoro`.
 
 ```text
 apps.firefox {
-  enable = true;
   addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
   profiles.lavoro.addons = ["local:copy-url"];
 }
 ```
 
-In this example, the default profile gets four extensions. The other profile, `lavoro`, gets Copy URL. If both lists select the same profile, Anser combines the lists.
+Anser combines lists that refer to the same Firefox profile.
 
-- `local:` selects one of the three signed XPI files in the example. Put the files in `.local/firefox-addons/` before you prepare the ISO or run `sudo make install`. Use the names `copy-url.xpi`, `yt-dlp.xpi`, and `whatsapp-slim.xpi`. Anser includes every available file in `/usr/share/anser/firefox-addons/`, with its license notice. You can select one later while offline.
-- `amo:` selects a public Firefox extension. Use the short name from its Mozilla Add-ons URL. Anser caches the signed XPI after the first download. An image prepared with that extension includes the cached copy. Omafox also needs a native host and a theme hook. Anser builds the host from verified upstream source and configures the hook for the selected profiles.
+- `local:` selects one of the three signed XPI files shown above. Put `copy-url.xpi`, `yt-dlp.xpi`, and `whatsapp-slim.xpi` in `.local/firefox-addons/` before installation or ISO preparation. The runtime includes each available file under `/usr/share/anser/firefox-addons/` with its license notice.
+- `amo:` selects a public extension using its Mozilla Add-ons URL slug. Anser checks the release hash and caches the XPI. Firefox verifies the Mozilla signature during installation. Omafox also uses a native messaging host and a theme hook. Anser can build its host from verified upstream source in the user's data directory.
 
-Use `anser diff` to see which profile each operation affects. Close a profile before applying changes to its extensions. Firefox verifies the XPI when it installs the extension. Anser provisions the default profile during user setup. If a named profile is missing, create it in Firefox and run `sudo anser apply` again.
-
-To remove an extension that Anser installed, remove its entry from the list. An empty list releases all extensions that Anser installed in that profile. Anser preserves extensions installed by the user. Add the entry again to reinstall the extension.
+Run `anser diff --user` to inspect extension changes. Close the affected Firefox profile before applying them. Create a missing named profile in Firefox, then apply again. Anser removes extensions that it installed when their entries are removed. It preserves extensions installed independently.
 
 ## Web apps
 
-`webapps.NAME.enable` is a boolean. The ISO default is `true` for each name below. Set these values during ISO preparation. A value of `false` removes the launcher and filters Omarchy shortcuts for that site.
+Set `webapps.NAME.enable` in the system profile. Its default is `true`. A value of `false` removes the launcher and filters the Omarchy shortcuts for that site.
 
 | Group | Supported names |
 | --- | --- |
@@ -128,72 +128,37 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 
 ## Desktop, menus, and agents
 
-| Key | Accepted values | ISO default | Change after installation | Effect |
+| Key | Profile | Accepted values | Omarchy default | Effect |
 | --- | --- | --- | --- | --- |
-| `desktop.workspace` | `"dwindle"`, `"scrolling"`, `"floating"` | `"dwindle"` | Yes | Sets the default workspace layout. |
-| `desktop.icons.enable` | Boolean | `false` | Yes | Controls desktop icons on floating workspaces. |
-| `desktop.icons.size` | `32`, `40`, `56` | `40` | Yes | Sets the icon size in logical pixels. |
-| `desktop.icons.spacing` | `4`, `8`, `16` | `8` | Yes | Sets the space between desktop items in logical pixels. |
-| `desktop.branding` | `"omarchy"`, `"anser"` | `"omarchy"` | No | Sets the artwork and names on the installed system. Use the ISO tool option `--rebrand` for the installer artwork. |
-| `dock.pins` | List of desktop entry IDs | `["org.gnome.Nautilus", "chromium", "foot", "omacalc", "omawrite", "X", "YouTube"]` | No | Sets the complete dock order. Omit the `.desktop` suffix. Anser skips launchers that the profile removes. |
-| `menu.terminals` | Any selection from the default list | `["alacritty", "foot", "ghostty", "kitty"]` | No | Sets the terminal choices in the Omarchy menus. |
-| `menu.browsers` | Any selection from the default list | `["chromium", "chrome", "brave", "brave-origin", "edge", "firefox", "zen"]` | No | Sets the browser choices in the Omarchy menus. |
-| `menu.dictation` | Any selection from the default list | `["superwhisper", "voxtype"]` | No | Sets the dictation choices in the Omarchy menu. |
-| `dictation.default` | `"superwhisper"`, `"voxtype"` | `"superwhisper"` | No | Sets the dictation application for new users. An explicit choice requires the application to be enabled. |
-| `agents.exclude` | List with any of `"grok"`, `"grokbot"` | `[]` | No | Removes the listed providers from the agent menu and panel. |
-| `agents.login_feedback` | Boolean | `false` | No | Shows CLI installation progress and makes the sign-in link available in the agent panel. |
-| `agents.NAME.show_in_panel` | Boolean | `true` | Yes | Shows the provider in the top bar agent panel. |
-| `agents.NAME.default` | Boolean | `false` | Yes | Selects the default agent for each desktop user. |
-| `agents.NAME.install` | Boolean | `false` | Yes | Installs the agent for each desktop user if the executable is missing. |
+| `desktop.workspace` | User | `"dwindle"`, `"scrolling"`, `"floating"` | `"dwindle"` | Set the default workspace layout. |
+| `desktop.workspaces.dynamic` | User | Boolean | `true` | Permit a swipe beyond the last workspace to create another workspace. |
+| `desktop.touchpad.natural_scroll` | User | Boolean | `false` | Change the direction of two-finger scrolling. |
+| `desktop.touchpad.workspace_swipe` | User | Boolean | `false` | Switch workspaces with a horizontal three-finger swipe. |
+| `desktop.icons.provider` | System | Boolean | `false` | Supply the desktop icon component on Omarchy 4.5.0. |
+| `desktop.icons.enable` | User | Boolean | `false` | Show desktop icons on floating workspaces when the provider is available. |
+| `desktop.icons.size` | User | `32`, `40`, `56` | `40` | Set the icon size in logical pixels. |
+| `desktop.icons.spacing` | User | `4`, `8`, `16` | `8` | Set the spacing between desktop items in logical pixels. |
+| `desktop.branding` | System | `"omarchy"`, `"anser"` | `"omarchy"` | Select the artwork and names on the installed system. |
+| `dock.pins` | User | List of desktop entry IDs | `["org.gnome.Nautilus", "chromium", "foot", "omacalc", "omawrite", "X", "YouTube"]` | Set the dock order. Omit the `.desktop` suffix. |
+| `menu.terminals` | User | Selection from the defaults | `["alacritty", "foot", "ghostty", "kitty"]` | Set the terminal choices in Omarchy menus. |
+| `menu.browsers` | User | Selection from the defaults | `["chromium", "chrome", "brave", "brave-origin", "edge", "firefox", "zen"]` | Set the browser choices. |
+| `menu.dictation` | User | Selection from the defaults | `["superwhisper", "voxtype"]` | Set the dictation choices. |
+| `dictation.default` | User | `"superwhisper"`, `"voxtype"` | `"superwhisper"` | Select the account's dictation application. |
+| `agents.exclude` | System | List containing `"grok"` or `"grokbot"` | `[]` | Remove those providers from the agent menu and panel. |
+| `agents.login_feedback` | System | Boolean | `false` | Show installation progress and the sign-in link in the agent panel. |
+| `agents.NAME.show_in_panel` | System | Boolean | `true` | Show the provider in the top bar agent panel. |
+| `agents.NAME.default` | User | Boolean | `false` | Select the account's default agent. |
+| `agents.NAME.install` | User | Boolean | `false` | Install the agent for the account if the executable is missing. |
 
-### Desktop icons
+Set `desktop.icons.provider = true;` in the system profile to install the included component on Omarchy 4.5.0. On a system with native support, Anser uses the installed component. Personal settings control visibility and layout. The shell opens files with their default applications and supports transfers between the desktop and Folio.
 
-This profile enables desktop icons. Size and spacing are independent preferences.
+For agent settings, use `claude` or `codex` for `NAME`. Select one default agent at most. You can install both agents. This personal profile selects and installs Codex.
 
 ```text
-desktop.icons {
-  enable = true;
-  size = 40;
-  spacing = 8;
+agents.codex {
+  default = true;
+  install = true;
 }
 ```
 
-On Omarchy 4.5.0, Anser installs the included desktop component when you enable it. On a system that supplies the component, Anser uses the installed version. Icons appear on floating workspaces. The shell opens files with their default applications and supports transfers between the desktop and Folio.
-
-Anser applies each declared preference to new and existing desktop users. You can set size and spacing separately from visibility. If you omit a setting, Anser releases that preference. It restores the user's earlier value if the current value still matches the value that Anser set. Anser preserves other changes to the shell configuration.
-
-On Omarchy 4.5.0, disabling or omitting `enable` removes the component that Anser installed. A system with native support uses its usual visibility setting when you omit `enable`. Your desktop files and their saved positions remain available.
-
-### Agents
-
-Use `claude` or `codex` for `NAME`. Select one default agent at most. You can install both agents. You can also select a default agent before installation.
-
-```text
-agents {
-  claude.show_in_panel = false;
-  codex {
-    default = true;
-    install = true;
-  }
-}
-```
-
-In this example, the panel hides Claude Code in the account choices and usage records. The user can still select Claude Code in the Omarchy settings.
-
-Anser saves the default agent in the user's Omarchy settings. If you remove the default selection, Anser restores the previous choice. If the user has since selected another agent, Anser keeps that choice.
-
-With `install = true`, Anser adds the agent files and public release information to the ISO. During user setup, Anser installs the files in the user's mise directory. The release information lets mise start the agent offline after installation. On an existing system, Anser uses an available executable first. If the system has no local copy, mise needs network access to install the agent.
-
-**If you remove `install = true` or set `install = false`, Anser keeps the installed agent.** The user's mise settings continue to control updates. For an application, `apps.NAME.enable` controls its presence. If you omit `enable`, Anser uses the ISO default for that application.
-
-## Extra packages
-
-`packages.extra` takes a list of package names. Its ISO default is `[]`. You can change this list after installation.
-
-```text
-packages.extra = ["krita"];
-```
-
-Use package names from the configured repositories. This works for packages that have no entry in the Anser dictionary. Use lowercase ASCII letters, digits, or the characters `@._+-`. A package name can have up to 255 bytes and cannot start with a period or hyphen.
-
-If the profile disables an application, enable it before adding its package. When you remove an extra from the list, Anser keeps packages you already had. It removes an extra that it installed if the profile no longer requires that package.
+Anser uses an existing executable first. Otherwise, it uses an available local release or asks mise to install the tool for the account. Mise can require network access. Removing the install preference keeps the installed tool. Removing the default preference clears Anser’s selection.
