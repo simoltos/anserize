@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import ctypes
 import ctypes.util
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -486,6 +487,19 @@ exec chroot "$root" runuser -u tester -- sudo -n /usr/bin/anser install lab-pane
 
 
 def host():
+    sys.path.insert(0, str(ROOT))
+    spec = importlib.util.spec_from_file_location("anser_vm", ROOT / "try.py")
+    vm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vm)
+    return vm.with_disk(guest_action=guest_suite)
+
+
+def guest_suite(ssh, work):
+    def query(command):
+        return subprocess.check_output([*ssh, command], cwd=work, text=True, timeout=12,
+                                       stderr=subprocess.DEVNULL).strip()
+
+    before = query("cat /proc/sys/kernel/random/boot_id")
     with tempfile.TemporaryFile() as archive:
         with tarfile.open(fileobj=archive, mode="w") as tar:
             def source(info):
@@ -497,9 +511,23 @@ def host():
         archive.seek(0)
         script = ('set -eu; d=$(mktemp -d); tar -xf - -C "$d"; cd "$d"; make -s anser; '
                   'printf "%s\\n" 12 | sudo -S -p "" bash -ec '
-                  "'make -s install && python3 -B test/vm/run.py guest'")
-        return subprocess.run([ROOT / "try.py", "exec", "--", "bash", "-c", script],
-                              stdin=archive, cwd=ROOT).returncode
+                  "'touch /run/anser-vm-tests; make -s install; python3 -B test/vm/run.py guest; bash test/vm/desktop.sh'")
+        subprocess.run([*ssh, script], stdin=archive, cwd=work, check=True, timeout=1500)
+    subprocess.run([*ssh, "printf '%s\\n' 12 | sudo -S -p '' systemctl reboot"], cwd=work, timeout=15, check=True)
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            now = query("cat /proc/sys/kernel/random/boot_id")
+            if now and now != before:
+                break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(2)
+    else:
+        raise RuntimeError("The installed system did not return after a UEFI reboot.")
+    query('anser check --system && anser _packages inventory | jq -e \'has("cjson") and has("qemu-desktop") and has("voxtype-bin")\'')
+    print("PASS  UEFI reboot, package inventory and system profile", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

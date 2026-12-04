@@ -432,8 +432,8 @@ def image_checksum(image, stamp):
     return checksum
 
 
-def trial(name, temp, iso_lock, command=None):
-    log = sys.stderr if command else sys.stdout
+def trial(name, temp, iso_lock, guest_action=None):
+    log = sys.stderr if guest_action else sys.stdout
     if name is None:
         last = STORE / "current"
         if not last.is_symlink() or not re.fullmatch(
@@ -446,8 +446,8 @@ def trial(name, temp, iso_lock, command=None):
                 "Put the ISO for the last installed disk in iso/ and run ./try.py."
             )
         print("Open the last installed disk.", file=log, flush=True)
-        if command:
-            return execute(command, temp, target, iso_lock)
+        if guest_action:
+            return execute(guest_action, temp, target, iso_lock)
         desktop(target, target, temp, firmware()[0], iso_lock)
         return
 
@@ -471,20 +471,20 @@ def trial(name, temp, iso_lock, command=None):
             install(machine, temp, image, checksum, code, variables)
         if image_stamp(image) != before:
             raise ValueError("The ISO changed while it was in use. Run ./try.py again.")
-    if not command:
+    if not guest_action:
         return desktop(machine, target, temp, code, iso_lock)
     fresh = machine != target
     if fresh:
         machine.rename(target)
     try:
-        return execute(command, temp, target, iso_lock)
+        return execute(guest_action, temp, target, iso_lock)
     except BaseException:
         if fresh and (STORE / "current").resolve() != target:
             shutil.rmtree(target)
         raise
 
 
-def execute(args, temp, base, iso_lock):
+def execute(guest_action, temp, base, iso_lock):
     work = temp / "overlay"
     work.mkdir()
     for name in ("vars.fd", "key"):
@@ -501,7 +501,7 @@ def execute(args, temp, base, iso_lock):
             ssh = check_boot(guest, work)
             remember(base, temp)
             fcntl.flock(iso_lock, fcntl.LOCK_UN)
-            return subprocess.run([*ssh, shlex.join(args)], cwd=work).returncode
+            return guest_action(ssh, work)
         finally:
             if guest.poll() is None:
                 guest.terminate()
@@ -512,15 +512,9 @@ def execute(args, temp, base, iso_lock):
                     guest.wait()
 
 
-def main(args):
-    if args in (["--help"], ["-h"]):
-        print(HELP)
-        return
+def with_disk(name=None, guest_action=None):
     os.umask(0o077)
     os.environ["PATH"] += os.pathsep + str(PROJECT / ".local/tools/bin")
-    remote = args[:2] == ["exec", "--"] and len(args) > 2
-    if not remote and (len(args) > 1 or args == ["exec"]):
-        raise ValueError(HELP)
     STORE.mkdir(exist_ok=True)
     lock = os.open(STORE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -532,11 +526,23 @@ def main(args):
             if old.name.startswith(".try-") and old.is_dir() and not old.is_symlink():
                 shutil.rmtree(old)
         with iso.locked() as iso_lock:
-            name = iso.select(args[0] if args and not remote else None)
+            name = iso.select(name)
             with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
-                return trial(name, Path(folder), iso_lock, args[2:] if remote else None)
+                return trial(name, Path(folder), iso_lock, guest_action)
     finally:
         os.close(lock)
+
+
+def main(args):
+    if args in (["--help"], ["-h"]):
+        print(HELP)
+        return
+    if args[:2] == ["exec", "--"] and len(args) > 2:
+        command = shlex.join(args[2:])
+        return with_disk(guest_action=lambda ssh, work: subprocess.run([*ssh, command], cwd=work).returncode)
+    if len(args) > 1 or args == ["exec"]:
+        raise ValueError(HELP)
+    return with_disk(args[0] if args else None)
 
 
 def stop(signum, frame):

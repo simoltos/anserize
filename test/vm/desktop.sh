@@ -1,0 +1,66 @@
+#!/usr/bin/bash
+# Called by run.py on the disposable guest after the package fixtures finish.
+set -euo pipefail
+systemd-detect-virt --vm --quiet
+test "$(id -u)" = 0
+test -e /run/anser-vm-tests
+anser check --system
+anser install cjson
+anser _packages inventory | jq -e 'has("cjson") and has("qemu-desktop") and has("voxtype-bin")'
+qemu-system-x86_64 --version
+voxtype --version
+pacman -Dk
+systemctl is-active --quiet anser-retry.timer
+systemctl start anser-retry.service
+
+useradd -m -s /bin/bash anser-second
+for user in tester anser-second; do
+  runuser -u "$user" -- mkdir -p "/home/$user/.config/anser"
+done
+runuser -u tester -- bash -c 'cat > ~/.config/anser/user.profile.asr' <<'PROFILE'
+apps.ghostty.font_size_pt = 14;
+desktop.touchpad.natural_scroll = true;
+desktop.touchpad.workspace_swipe = true;
+desktop.workspaces.dynamic = true;
+PROFILE
+runuser -u anser-second -- bash -c 'echo "apps.ghostty.font_size_pt = 17;" > ~/.config/anser/user.profile.asr'
+anser apply --system
+second=/home/anser-second/.config/ghostty/config
+if test -f "$second" && grep -qx 'font-size = 17' "$second"; then
+  echo "System apply wrote the personal profile." >&2
+  exit 1
+fi
+anser apply
+grep -qx 'font-size = 14' /home/tester/.config/ghostty/config
+grep -qx 'font-size = 17' "$second"
+test "$(stat -c '%U' "$second")" = anser-second
+
+# Give this guest its own graphical session. SSH can query the compositor directly.
+mkdir -p /etc/sddm.conf.d
+printf '%s\n' '[Autologin]' 'User=tester' 'Session=hyprland-uwsm.desktop' >/etc/sddm.conf.d/99-anser-vm-test.conf
+systemctl restart sddm
+runuser -u tester -- bash -eu <<'CHECK'
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+for ((i=0; i<60; i++)); do
+  signature=$(hyprctl -j instances 2>/dev/null | jq -r '.[0].instance // empty' 2>/dev/null || :)
+  if [[ -n $signature ]]; then break; fi
+  sleep 1
+done
+test -n "$signature"
+export HYPRLAND_INSTANCE_SIGNATURE="$signature"
+test -z "$(hyprctl configerrors)"
+hyprctl -j getoption input:touchpad:natural_scroll | jq -e .bool
+hyprctl -j getoption gestures:workspace_swipe_create_new | jq -e .bool
+before=$(hyprctl -j activeworkspace | jq -r .id)
+hyprctl dispatch 'hl.dsp.focus({ workspace = "9" })'
+test "$(hyprctl -j activeworkspace | jq -r .id)" = 9
+hyprctl dispatch "hl.dsp.focus({ workspace = \"$before\" })"
+# Remove a setting and reconcile deliberate drift in an active session.
+sed -i '/natural_scroll/d' ~/.config/anser/user.profile.asr
+sed -i 's/^font-size = 14/font-size = 18/' ~/.config/ghostty/config
+anser apply --user
+test -z "$(hyprctl configerrors)"
+hyprctl -j getoption input:touchpad:natural_scroll | jq -e '.bool == false'
+grep -qx 'font-size = 14' ~/.config/ghostty/config
+CHECK
+echo 'PASS  system scope, two personal profiles and live Hyprland reload'
