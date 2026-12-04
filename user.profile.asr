@@ -7,7 +7,7 @@ apps {
 
 desktop {
   icons.enable = true;
-  workspace = "floating";
+  workspace = "dwindle";
   workspaces.dynamic = true;
   touchpad {
     natural_scroll = true;
@@ -22,6 +22,8 @@ menu {
   browsers = ["firefox"];
   dictation = ["voxtype"];
 }
+
+dictation.default = "voxtype";
 
 agents.codex {
   default = true;
