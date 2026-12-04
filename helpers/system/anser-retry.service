@@ -1,0 +1,9 @@
+[Unit]
+Description=Retry pending Anser package and system profile requests
+ConditionFileNotEmpty=|/var/lib/anser/pending-packages.json
+ConditionPathExists=|/var/lib/anser/profile-pending
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/anser retry

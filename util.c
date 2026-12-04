@@ -145,12 +145,16 @@ char *read_file(const char *path)
 
 void write_atomic(const char *path, const char *text)
 {
+    struct stat previous;
+    bool exists = regular(path, &previous);
     char *temporary = strf("%s/.write-XXXXXX", parent_dir(path));
     int fd = mkostemp(temporary, O_CLOEXEC);
     if (fd < 0)
         system_error("Cannot create a temporary file for", path);
     FILE *stream = fdopen(fd, "w");
-    if (!stream || fputs(text, stream) == EOF || fflush(stream) != 0 || fsync(fd) != 0 ||
+    if (!stream || fputs(text, stream) == EOF || fflush(stream) != 0 ||
+        (exists && fchown(fd, previous.st_uid, previous.st_gid) != 0) ||
+        fchmod(fd, exists ? previous.st_mode & 0777 : 0644) != 0 || fsync(fd) != 0 ||
         fclose(stream) != 0 || rename(temporary, path) != 0) {
         int saved = errno;
         unlink(temporary);
@@ -160,7 +164,7 @@ void write_atomic(const char *path, const char *text)
     sync_dir(parent_dir(path));
 }
 
-void run_helper(const char *executable, const char *action, int input)
+int run_helper(const char *executable, const char *action, int input)
 {
     pid_t process = fork();
     if (process < 0)
@@ -177,8 +181,7 @@ void run_helper(const char *executable, const char *action, int input)
         if (errno != EINTR)
             system_error("Cannot wait for", executable);
     }
-    if (!WIFEXITED(result) || WEXITSTATUS(result))
-        fatal("%s failed.", executable);
+    return WIFEXITED(result) ? WEXITSTATUS(result) : 1;
 }
 
 json_object *get(json_object *obj, const char *key)

@@ -13,6 +13,7 @@ scripts += helpers/user/handle-user.py
 profiles = root.profile.asr user.profile.asr
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 assets += $(system)/desktop-icons-4.5.patch
+units = $(system)/anser-retry.service $(system)/anser-retry.timer
 archive = .local/cache/runtime.tar
 local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.xpi whatsapp-slim.xpi))
 xpi_manifest = .local/cache/firefox-addons.sha256
@@ -38,6 +39,10 @@ install-runtime: anser
 	install -Cm644 $(assets) $(profiles) "$(DESTDIR)/usr/share/anser/"
 	install -Cm644 logo.png logo.txt "$(DESTDIR)/usr/share/anser/branding/"
 	install -CDm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
+	install -d "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants"
+	install -Cm644 $(units) "$(DESTDIR)/usr/lib/systemd/system/"
+	@test "$$(readlink "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants/anser-retry.timer")" = ../anser-retry.timer || \
+		ln -sfn ../anser-retry.timer "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants/anser-retry.timer"
 	if test -n "$(local_xpis)"; then install -Cm644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
 
 install update:
@@ -68,6 +73,7 @@ install-machine: install-runtime
 		install -m644 "$$source" "$$dir/root.profile.asr"; \
 	fi
 	python3 -BE "$(DESTDIR)/usr/lib/anser/migrate-profiles.py" "$(DESTDIR)/"
+	@if test -z "$(DESTDIR)" && test -d /run/systemd/system; then systemctl daemon-reload && systemctl start anser-retry.timer; fi
 
 $(xpi_manifest): FORCE
 	@mkdir -p "$(@D)"
@@ -75,7 +81,7 @@ $(xpi_manifest): FORCE
 		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
 		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
 
-$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) logo.png logo.txt $(profiles) Makefile
+$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(units) logo.png logo.txt $(profiles) Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \

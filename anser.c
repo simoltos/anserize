@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define PROFILE "/etc/anser/root.profile.asr"
@@ -16,9 +17,11 @@
 #define USER_HANDLER "/usr/lib/anser/handle-user.py"
 #define PENDING STATE "/pending-packages.json"
 #define ORIGINS STATE "/package-origins.json"
+#define PROFILE_PENDING STATE "/profile-pending"
 
 static const char usage[] = "Usage: anser {diff|apply|check} [--system|--user] [FILE.asr]\n"
                             "       anser install PACKAGE\n"
+                            "       anser retry\n"
                             "       anser defaults\n";
 
 static int lock_state(bool write)
@@ -42,8 +45,6 @@ static json_object *state_object(const char *path)
 static void save_state(const char *path, json_object *state)
 {
     write_atomic(path, json_object_to_json_string_ext(state, JSON_C_TO_STRING_PLAIN));
-    if (chmod(path, 0644) < 0)
-        system_error("Cannot set permissions on", path);
 }
 
 static void show_changes(json_object *previous, json_object *next)
@@ -63,17 +64,58 @@ static void show_changes(json_object *previous, json_object *next)
     json_object_put(base);
 }
 
+static int dispatch_status(const char *handler, const char *action, json_object *request)
+{
+    FILE *input = tmpfile();
+    if (!input || fputs(json_object_to_json_string(request), input) == EOF ||
+        fflush(input) != 0 || fseek(input, 0, SEEK_SET) != 0)
+        system_error("Cannot prepare", "the configuration plan");
+    fflush(stdout);
+    int status = run_helper(handler, action, fileno(input));
+    fclose(input);
+    return status;
+}
+
+static void dispatch(const char *handler, const char *action, json_object *request)
+{
+    if (dispatch_status(handler, action, request))
+        fatal("%s failed.", handler);
+}
+
+static void clear_record(const char *path)
+{
+    if (unlink(path) == 0)
+        sync_dir(STATE);
+    else if (errno != ENOENT)
+        system_error("Cannot remove", path);
+}
+
+static json_object *package_profile(const char *name, const char **contents, const char **updated)
+{
+    *contents = read_file(PROFILE);
+    json_object *options = parse_asr(PROFILE, *contents);
+    check_scope(options, PROFILE, false);
+    /* Validate the original list before editing its source representation. */
+    json_object *plan = make_plan(options, PROFILE);
+    *updated = with_package(*contents, options, name);
+    json_object_put(options);
+    if (*updated != *contents) {
+        json_object_put(plan);
+        options = parse_asr(PROFILE, *updated);
+        plan = make_plan(options, PROFILE);
+        json_object_put(options);
+    }
+    return plan;
+}
+
 static int install_one(const char *name, json_object *pending)
 {
-    const char *contents = read_file(PROFILE);
-    json_object *options = parse_asr(PROFILE, contents);
-    check_scope(options, PROFILE, false);
-    json_object_put(make_plan(options, PROFILE));
-    const char *updated = with_package(contents, options, name);
-    json_object_put(options);
-    json_object *next = parse_asr(PROFILE, updated);
-    json_object_put(make_plan(next, PROFILE));
-    json_object_put(next);
+    const char *contents, *updated;
+    json_object *plan = package_profile(name, &contents, &updated);
+    if (!get(pending, name)) {
+        json_object_object_add(pending, name, json_object_new_boolean(true));
+        save_state(PENDING, pending);
+    }
 
     json_object *origins = state_object(ORIGINS);
     if (!get(origins, name)) {
@@ -83,25 +125,33 @@ static int install_one(const char *name, json_object *pending)
         save_state(ORIGINS, origins);
     }
     json_object_put(origins);
-    json_object *request = json_object_new_object(), *target = json_object_new_array();
-    json_object_array_add(target, json_object_new_string(name));
-    json_object_object_add(request, "install", target);
+    json_object *packages = json_object_new_object();
+    json_object *wanted = json_object_new_array();
+    json_object_array_add(wanted, json_object_new_string(name));
+    json_object_object_add(packages, "install", wanted);
+    json_object *pins = get(get(plan, "packages"), "rc");
+    if (pins)
+        json_object_object_add(packages, "rc", json_object_get(pins));
+    json_object_put(plan);
     printf("Install package %s\n", name);
-    fflush(stdout);
-    int rc = reconcile_packages(request, NULL, false, false);
-    json_object_put(request);
+    int rc = dispatch_status(HANDLER, "install", packages);
+    json_object_put(packages);
     if (rc) {
         fprintf(stderr, "Package request remains pending for %s.\n", name);
         return rc;
     }
-    if (updated != contents) {
+
+    /* A text editor may have saved the profile during package downloads. */
+    if (strcmp(contents, read_file(PROFILE)))
+        json_object_put(package_profile(name, &contents, &updated));
+    if (updated != contents)
         write_atomic(PROFILE, updated);
-        if (chmod(PROFILE, 0644) < 0)
-            system_error("Cannot set permissions on", PROFILE);
-    }
     printf("Recorded %s in %s.\n", name, PROFILE);
     json_object_object_del(pending, name);
-    save_state(PENDING, pending);
+    if (json_object_object_length(pending))
+        save_state(PENDING, pending);
+    else
+        clear_record(PENDING);
     return 0;
 }
 
@@ -112,35 +162,40 @@ static int install_package(const char *name)
     if (!package_name(name))
         fatal("Invalid package name %s.", name);
     int lock = lock_state(true);
-    /* A rejected profile must not create an outstanding install request. */
-    const char *contents = read_file(PROFILE);
-    json_object *options = parse_asr(PROFILE, contents);
-    check_scope(options, PROFILE, false);
-    json_object_put(make_plan(options, PROFILE));
-    json_object *candidate = parse_asr(PROFILE, with_package(contents, options, name));
-    json_object_put(make_plan(candidate, PROFILE));
-    json_object_put(candidate);
-    json_object_put(options);
     json_object *pending = state_object(PENDING);
-    if (!get(pending, name)) {
-        json_object_object_add(pending, name, json_object_new_boolean(true));
-        save_state(PENDING, pending);
-    }
     int result = install_one(name, pending);
     json_object_put(pending);
     close(lock);
     return result;
 }
 
-static void dispatch(const char *handler, const char *action, json_object *request)
+static int replay_packages(json_object *requests)
 {
-    FILE *input = tmpfile();
-    if (!input || fputs(json_object_to_json_string(request), input) == EOF ||
-        fflush(input) == EOF || fseek(input, 0, SEEK_SET))
-        system_error("Cannot prepare", "the configuration plan");
-    fflush(stdout);
-    run_helper(handler, action, fileno(input));
-    fclose(input);
+    int result = 0;
+    json_object_object_foreach(requests, name, saved) {
+        (void)saved;
+        if (!package_name(name))
+            fatal("Invalid pending package name in %s.", PENDING);
+        /* A later edit can invalidate a request. Finish the other requests independently. */
+        fflush(NULL);
+        pid_t child = fork();
+        if (child < 0)
+            system_error("Cannot replay", name);
+        if (!child) {
+            json_object *pending = state_object(PENDING);
+            int rc = install_one(name, pending);
+            json_object_put(pending);
+            fflush(NULL);
+            _exit(rc);
+        }
+        int status;
+        while (waitpid(child, &status, 0) < 0)
+            if (errno != EINTR)
+                system_error("Cannot wait for", name);
+        if (!WIFEXITED(status) || WEXITSTATUS(status))
+            result = 1;
+    }
+    return result;
 }
 
 static int personal_profile(const char *action, const char *path)
@@ -193,7 +248,9 @@ int main(int argc, char **argv)
         return 1;
     }
     const char *action = argv[1];
-    bool apply = !strcmp(action, "apply");
+    bool retry = !strcmp(action, "retry") && argc == 2;
+    if (retry && geteuid()) fatal("Run anser retry as root.");
+    bool apply = retry || !strcmp(action, "apply");
     bool check = !strcmp(action, "check");
     if (!apply && !check && strcmp(action, "diff"))
         fatal("%s", usage);
@@ -224,15 +281,17 @@ int main(int argc, char **argv)
             fatal("Run anser apply as root.");
         lock = lock_state(apply);
     }
+    int result = 0;
+    json_object *pending = check ? NULL : state_object(PENDING);
     if (apply && !supplied) {
-        json_object *pending = state_object(PENDING);
-        json_object_object_foreach(pending, name, saved) {
-            (void)saved;
-            if (!package_name(name))
-                fatal("Invalid pending package name %s.", name);
-            install_one(name, pending);
-        }
+        result = replay_packages(pending);
         json_object_put(pending);
+        pending = state_object(PENDING);
+    }
+    if (retry && !regular(PROFILE_PENDING, NULL)) {
+        json_object_put(pending);
+        close(lock);
+        return result;
     }
     const char *contents = read_file(path);
     json_object *options = parse_asr(path, contents);
@@ -253,20 +312,25 @@ int main(int argc, char **argv)
         json_object_object_add(request, "requested_packages",
                                json_object_get(explicit ? explicit : get(stock, "packages.install")));
         json_object_put(stock);
-        dispatch(HANDLER, action, request);
+        json_object_object_add(request, "pending_packages", json_object_get(pending));
+        if (apply && !supplied && !regular(PROFILE_PENDING, NULL))
+            write_atomic(PROFILE_PENDING, "apply\n");
+        dispatch(HANDLER, apply ? "apply" : "diff", request);
         if (apply && (!old || strcmp(old, contents))) {
             write_atomic(APPLIED, contents);
-            if (chmod(APPLIED, 0644) < 0) system_error("Cannot set permissions on", APPLIED);
             sync_dir(STATE);
         }
-        if (apply) puts("System profile applied.");
+        if (apply && !supplied)
+            clear_record(PROFILE_PENDING);
+        if (apply && !result) puts("System profile applied.");
         json_object_put(request);
         json_object_put(previous);
         close(lock);
-        if (!system && !supplied)
+        if (!system && !supplied && !retry)
             dispatch(HANDLER, apply ? "apply-users" : "diff-users", NULL);
     }
     json_object_put(options);
     json_object_put(plan);
-    return 0;
+    json_object_put(pending);
+    return result;
 }

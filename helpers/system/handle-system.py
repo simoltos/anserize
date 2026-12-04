@@ -44,7 +44,7 @@ def prepare_pins(packages, installed):
         cache = Path("/var/cache/anser")
     pinned = []
     for name, pin in packages.get("rc", {}).items():
-        if installed.get(name) == pin["version"]:
+        if name not in packages.get("install", []) or installed.get(name) == pin["version"]:
             continue
         url = pin["url"]
         directory = cache / "pinned" / pin["sha256"]
@@ -72,6 +72,14 @@ def main():
         users(action.removesuffix("-users"))
         return
     request = json.load(sys.stdin)
+    if action == "install":
+        if os.geteuid() != 0:
+            raise ValueError("Package installation requires root privileges.")
+        if request.get("rc"):
+            inventory = json.loads(subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True))
+            request["pinned_files"] = prepare_pins(request, inventory)
+        subprocess.run(["/usr/bin/anser", "_packages", "apply"], input=json.dumps(request), text=True, check=True)
+        return
     plan = request["plan"]
     previous = request["previous"] or {}
     # The desktop plan describes changes from a stock image. For a running
@@ -97,10 +105,11 @@ def main():
     origins = STATE / "package-origins.json"
     previous_owners = json.loads(origins.read_text()) if origins.exists() else {}
     extras = set(request["requested_packages"])
+    retained = extras | request.get("pending_packages", {}).keys()
     for name in extras - previous_owners.keys():
         previous_owners[name] = name in installed
     for name, preexisting in previous_owners.items():
-        if not preexisting and name not in extras and name not in wanted:
+        if not preexisting and name not in retained and name not in wanted:
             removed.add(name)
     packages["install"] = sorted(wanted)
     packages["remove"] = sorted(removed)
@@ -135,7 +144,8 @@ def main():
         if stock.is_file():
             manage.write(UPSTREAM / "applications/foot.desktop", stock.read_bytes())
     manage.install_policy(plan, HELPERS)
-    manage.write(origins, json.dumps({name: previous_owners[name] for name in extras}, sort_keys=True) + "\n")
+    manage.write(origins, json.dumps({name: previous_owners[name] for name in retained if name in previous_owners},
+                                     sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":
