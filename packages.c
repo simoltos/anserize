@@ -491,13 +491,7 @@ static bool check_candidate(struct transaction *worker, json_object *packages, j
     put_string(request, "root", alpm_option_get_root(worker->handle));
     put_string(request, "database", alpm_option_get_dbpath(worker->handle));
     json_object_object_add(request, "caches", json_object_get(get(worker->options, "CacheDir")));
-    FILE *input = tmpfile();
-    if (!input || fputs(json_object_to_json_string(request), input) == EOF ||
-        fflush(input) || fseek(input, 0, SEEK_SET))
-        system_error("Cannot prepare", "the trial installation");
-    fflush(NULL);
-    int status = run_helper("/usr/lib/anser/preflight.py", "check", fileno(input));
-    fclose(input);
+    int status = run_json_helper("/usr/lib/anser/preflight.py", "check", request);
     json_object_put(request);
     return status == 0;
 }

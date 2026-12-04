@@ -127,7 +127,7 @@ def trial_boot(root):
 def sandbox(root, boot, *, network=False):
     args = ["/usr/bin/bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session",
             "--die-with-parent", "--bind", root, "/", "--proc", "/proc", "--dev", "/dev",
-            "--ro-bind", "/sys", "/sys", "--tmpfs", "/run", "--tmpfs", "/tmp",
+            "--ro-bind", "/sys", "/sys", "--tmpfs", "/run", "--perms", "1777", "--tmpfs", "/tmp",
             "--tmpfs", "/home", "--tmpfs", "/root", "--dir", "/run/anser-trial", "--chdir", "/",
             "--clearenv", "--setenv", "PATH", "/usr/bin:/bin:/usr/share/omarchy/bin",
             "--setenv", "HOME", "/root", "--setenv", "LC_ALL", "C",

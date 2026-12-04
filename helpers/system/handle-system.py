@@ -93,13 +93,12 @@ def main():
     wanted = set(packages.get("install", []))
     removed = set(packages.get("remove", []))
     image = Path("/mnt/anserize-input").is_mount()
-    before_apps = previous.get("package_apps", {})
     for package, enabled in plan["package_apps"].items():
         if package == "omarchy-nvim" and image:
             continue
-        if enabled and before_apps.get(package) is False:
+        if enabled and package not in installed:
             wanted.add(package)
-        if not enabled and before_apps.get(package) is True:
+        if not enabled and package in installed:
             removed.add(package)
     if plan.get("editor", {}).get("stock_neovim"):
         if image:
@@ -113,7 +112,7 @@ def main():
     for name in extras - previous_owners.keys():
         previous_owners[name] = name in installed
     for name, preexisting in previous_owners.items():
-        if not preexisting and name not in retained and name not in wanted:
+        if not preexisting and name not in retained and name not in wanted and not plan["package_apps"].get(name):
             removed.add(name)
     packages["install"] = sorted(wanted)
     packages["remove"] = sorted(removed)

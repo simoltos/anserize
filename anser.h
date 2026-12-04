@@ -17,7 +17,7 @@ void sync_dir(const char *path);
 char *read_file(const char *path);
 char *read_stream(FILE *stream, const char *description);
 void write_atomic(const char *path, const char *text);
-int run_helper(const char *executable, const char *action, int input);
+int run_json_helper(const char *executable, const char *action, json_object *request);
 json_object *get(json_object *obj, const char *key);
 const char *string_at(json_object *obj, const char *key);
 void put_string(json_object *obj, const char *key, const char *value);

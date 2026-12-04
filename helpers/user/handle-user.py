@@ -44,7 +44,10 @@ def setting(path, text, apply):
         if text is None:
             path.unlink(missing_ok=True)
         else:
-            manage.write(path.resolve(), text)
+            target = path.resolve()
+            if path.is_symlink() and target.is_file() and target.stat().st_uid != os.geteuid():
+                target = path
+            manage.write(target, text)
     return True
 
 
@@ -94,7 +97,9 @@ def reload_hyprland():
         return
     env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
     result = subprocess.run(["hyprctl", "-j", "instances"], text=True, env=env, capture_output=True, timeout=5)
-    sessions = json.loads(result.stdout or "[]") if result.returncode == 0 else []
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "Cannot query the active Hyprland sessions.")
+    sessions = json.loads(result.stdout or "[]")
     if not sessions:
         print("Hyprland will read the settings at the next login.", flush=True)
     for session in sessions:
@@ -124,18 +129,23 @@ def apply_preferences(plan, home, apply):
     setting(cmdline, NOICE if plan["editor"]["cmdline"] == "bottom" else None, apply)
     layout_file = home / ".local/state/omarchy/workspace-layouts/default.lua"
     layout = plan.get("workspace", {}).get("default")
-    layout_changed = setting(layout_file, f'o.workspace_mode({{ default = "{layout}" }})\n' if layout else None, apply)
+    previous_layout = layout_file.read_text() if layout_file.is_file() else None
     hypr_file = config / "hypr/hyprland.lua"
     previous_hypr = hypr_file.read_text() if hypr_file.is_file() else None
-    changed = hyprland_config(hypr_file, plan["hyprland"], apply)
-    if apply and (layout_changed or changed):
-        try:
+    layout_changed = setting(layout_file, f'o.workspace_mode({{ default = "{layout}" }})\n' if layout else None, apply)
+    changed = False
+    try:
+        changed = hyprland_config(hypr_file, plan["hyprland"], apply)
+        if apply and (layout_changed or changed):
             reload_hyprland()
-        except (ValueError, subprocess.SubprocessError):
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        if apply and (changed or layout_changed):
             if changed:
                 setting(hypr_file, previous_hypr, True)
-                reload_hyprland()
-            raise
+            if layout_changed:
+                setting(layout_file, previous_layout, True)
+            reload_hyprland()
+        raise
 
     shell_config = config / "omarchy/shell.json"
     stock_shell = manage.UPSTREAM / "config/omarchy/shell.json"
@@ -168,11 +178,19 @@ def main():
     if action == "seed":
         path = home / ".config/anser/user.profile.asr"
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            with path.open("x") as stream:
-                stream.write(sys.stdin.read())
-        except FileExistsError:
-            pass
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent) as stream:
+            stream.write(sys.stdin.read())
+            stream.flush()
+            os.fsync(stream.fileno())
+            try:
+                os.link(stream.name, path)
+            except FileExistsError:
+                return
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         return
     plan = json.load(sys.stdin)
     if action == "diff":
@@ -183,7 +201,12 @@ def main():
         # Use a separate lock file from the Firefox and icon helpers.
         with (state / "user-profile.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            marker = state / "profile-applied"
+            if not plan["profile_removed"]:
+                manage.write(marker, "1\n", 0o600)
             apply_preferences(plan, home, True)
+            if plan["profile_removed"]:
+                marker.unlink(missing_ok=True)
     else:
         raise ValueError(f"Unknown user profile operation {action}.")
 

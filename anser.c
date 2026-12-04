@@ -64,21 +64,9 @@ static void show_changes(json_object *previous, json_object *next)
     json_object_put(base);
 }
 
-static int dispatch_status(const char *handler, const char *action, json_object *request)
-{
-    FILE *input = tmpfile();
-    if (!input || fputs(json_object_to_json_string(request), input) == EOF ||
-        fflush(input) != 0 || fseek(input, 0, SEEK_SET) != 0)
-        system_error("Cannot prepare", "the configuration plan");
-    fflush(stdout);
-    int status = run_helper(handler, action, fileno(input));
-    fclose(input);
-    return status;
-}
-
 static void dispatch(const char *handler, const char *action, json_object *request)
 {
-    if (dispatch_status(handler, action, request))
+    if (run_json_helper(handler, action, request))
         fatal("%s failed.", handler);
 }
 
@@ -134,7 +122,7 @@ static int install_one(const char *name, json_object *pending)
         json_object_object_add(packages, "rc", json_object_get(pins));
     json_object_put(plan);
     printf("Install package %s\n", name);
-    int rc = dispatch_status(HANDLER, "install", packages);
+    int rc = run_json_helper(HANDLER, "install", packages);
     json_object_put(packages);
     if (rc) {
         fprintf(stderr, "Package request remains pending for %s.\n", name);
@@ -206,13 +194,18 @@ static int personal_profile(const char *action, const char *path)
     struct passwd *account = getpwuid(geteuid());
     if (!account)
         fatal("Cannot find the current account.");
+    bool removed = false;
     if (!path) {
         path = strf("%s/.config/anser/user.profile.asr", account->pw_dir);
-        if (!regular(path, NULL))
-            return 0;
+        if (!regular(path, NULL)) {
+            removed = true;
+            const char *marker = strf("%s/.local/state/anser/profile-applied", account->pw_dir);
+            if (!regular(marker, NULL)) return 0;
+        }
     }
-    json_object *options = read_asr(path);
+    json_object *options = removed ? parse_asr(path, "") : read_asr(path);
     json_object *plan = user_plan(options, path);
+    json_object_object_add(plan, "profile_removed", json_object_new_boolean(removed));
     if (check)
         puts("The user profile is valid.");
     else

@@ -59,7 +59,13 @@ def write(path, data, mode=None):
             out.write(data)
             out.flush()
             os.fchmod(out.fileno(), 0o644 if mode is None else mode)
+            os.fsync(out.fileno())
             os.replace(stage, path)
+            parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
         finally:
             stage.unlink(missing_ok=True)
     return True
@@ -536,7 +542,7 @@ if __name__ == "__main__":
                     if Path(f"/run/user/{account.pw_uid}/hypr").is_dir():
                         run_for_user(account, [sys.executable, "-BE", __file__, "icons-user"])
         elif sys.argv[1:] == ["icons-user"]:
-            desktop_icons.reconcile_user(rules.get("desktop_icons", {}), Path.home(), True, write)
+            desktop_icons.refresh_sessions(False, True)
         elif sys.argv[1:] == ["agent-user"]:
             reconcile_user(rules.get("agents", {}), Path.home(), True, write)
         elif sys.argv[1:] == ["stock-neovim"]:
@@ -548,8 +554,6 @@ if __name__ == "__main__":
                 brand_home(DATA / "branding", Path.home(), write)
         elif sys.argv[1:] == ["user"]:
             user_rules(rules, Path.home())
-            if os.geteuid() != 0:
-                desktop_icons.reconcile_user(rules.get("desktop_icons", {}), Path.home(), True, write)
             if rules.get("browser"):
                 subprocess.run([LOCAL / "firefox-webapps.py", "prune"], check=True)
         else:

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -164,8 +165,16 @@ void write_atomic(const char *path, const char *text)
     sync_dir(parent_dir(path));
 }
 
-int run_helper(const char *executable, const char *action, int input)
+int run_json_helper(const char *executable, const char *action, json_object *request)
 {
+    int input = memfd_create("anser-request", MFD_CLOEXEC);
+    if (input < 0)
+        system_error("Cannot prepare the configuration for", executable);
+    FILE *stream = fdopen(input, "w+");
+    if (!stream || fputs(json_object_to_json_string(request), stream) == EOF ||
+        fflush(stream) || fseek(stream, 0, SEEK_SET))
+        system_error("Cannot write the configuration for", executable);
+    fflush(NULL);
     pid_t process = fork();
     if (process < 0)
         system_error("Cannot start", executable);
@@ -176,6 +185,7 @@ int run_helper(const char *executable, const char *action, int input)
         perror(executable);
         _exit(127);
     }
+    fclose(stream);
     int result;
     while (waitpid(process, &result, 0) < 0) {
         if (errno != EINTR)
