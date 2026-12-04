@@ -512,6 +512,7 @@ static enum result transact(struct transaction *worker, json_object *packages, b
     }
     enum result result = STOP;
     json_object *plan = NULL;
+    bool files_started = false;
     alpm_errno_t error = ALPM_ERR_OK;
     alpm_list_t *details = NULL;
     bool boot = false, upgrading = false;
@@ -615,6 +616,7 @@ static enum result transact(struct transaction *worker, json_object *packages, b
         worker->committing = false;
         worker->live_plan = worker->mode == LIVE ? plan : NULL;
         int committed = alpm_trans_commit(handle, &details);
+        files_started = worker->committing && worker->mode != FETCH;
         worker->committing = false;
         if (committed < 0)
             goto failed;
@@ -660,10 +662,10 @@ static enum result transact(struct transaction *worker, json_object *packages, b
 
 failed:
     error = alpm_errno(handle);
-    if (error == ALPM_ERR_UNSATISFIED_DEPS || error == ALPM_ERR_RETRIEVE || error == ALPM_ERR_PKG_INVALID ||
+    if (!files_started && (error == ALPM_ERR_UNSATISFIED_DEPS || error == ALPM_ERR_RETRIEVE || error == ALPM_ERR_PKG_INVALID ||
         error == ALPM_ERR_DB_NOT_FOUND || error == ALPM_ERR_LIBCURL ||
         error == ALPM_ERR_PKG_INVALID_CHECKSUM || error == ALPM_ERR_PKG_INVALID_SIG ||
-        error == ALPM_ERR_PKG_MISSING_SIG)
+        error == ALPM_ERR_PKG_MISSING_SIG))
         result = RETRY;
 done:
     if (error != ALPM_ERR_OK)
@@ -833,6 +835,9 @@ int reconcile_packages(json_object *packages, const char *config, bool refresh, 
         result = transact(&worker, packages, false, false, NULL);
     if (result == RETRY && !image) {
         /* libalpm removes a bad cached archive at our callback's request. */
+        alpm_release(handle);
+        worker = (struct transaction){.mode = LIVE};
+        handle = open_database(settings, settings.dbpath, true, &worker);
         rotate_mirrors(handle);
         result = transact(&worker, packages, false, false, NULL);
     }
@@ -847,6 +852,8 @@ int reconcile_packages(json_object *packages, const char *config, bool refresh, 
     if (result == RETRY && !image)
         result = refresh_and_align(settings, packages);
     json_object_put(settings.sections);
+    if (image && !refresh && result == RETRY)
+        return 75; /* The ISO can try its online repositories. No package writes began. */
     return result == SUCCESS ? 0 : 1;
 }
 

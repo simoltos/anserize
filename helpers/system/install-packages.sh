@@ -59,6 +59,9 @@ fi
 if ((${#pinned[@]} || ${#archives[@]})); then
   if /usr/bin/anser _packages cached "$packages" "$scratch/cache.conf"; then
     exit 0
+  else
+    status=$?
+    if (( status != 75 )); then exit "$status"; fi
   fi
 fi
 
