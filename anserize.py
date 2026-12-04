@@ -108,12 +108,6 @@ def original(source, original_input, work):
             if not signed(snapshot, signature, home):
                 raise ValueError("The original ISO has an invalid Omarchy signature.")
         iso.save(seal, signature.read_bytes())
-    if not cache_good:
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        copy = work / "cache-base"
-        run("cp", "--reflink=auto", "--", snapshot, copy)
-        copy.replace(cached)
-        iso.sync_dir(cached.parent)
     return snapshot
 
 
@@ -252,6 +246,8 @@ def prepare(requested, rebrand):
     if (source is None and requested != BASE) or (source and source.name != requested and source != target):
         raise ValueError(f"ISO file not found in iso/: {requested}")
     before = iso.identity(source) if source else None
+    cached_source = CACHE / "base" / ORIGIN
+    cached_stamp = iso.identity(cached_source)
     sides = iso.sidecars(source) if source else {}
     current = iso.digest(source) if source else None
     records = iso.STATE / "images"
@@ -282,6 +278,9 @@ def prepare(requested, rebrand):
             checksum = iso.digest(candidate)
             iso.save_record(records / f"{checksum}.json", {"format": 1, "origin": ORIGIN, "inputs": stamp})
             iso.publish(candidate, target, source, before, sides, checksum)
+    if cached_stamp is not None:
+        iso.remove_known(cached_source, cached_stamp)
+        iso.sync_dir(cached_source.parent)
     print(target.name)
 
 

@@ -432,7 +432,8 @@ def image_checksum(image, stamp):
     return checksum
 
 
-def trial(name, temp, iso_lock):
+def trial(name, temp, iso_lock, command=None):
+    log = sys.stderr if command else sys.stdout
     if name is None:
         last = STORE / "current"
         if not last.is_symlink() or not re.fullmatch(
@@ -444,7 +445,9 @@ def trial(name, temp, iso_lock):
             raise ValueError(
                 "Put the ISO for the last installed disk in iso/ and run ./try.py."
             )
-        print("Open the last installed disk.", flush=True)
+        print("Open the last installed disk.", file=log, flush=True)
+        if command:
+            return execute(command, temp, target, iso_lock)
         desktop(target, target, temp, firmware()[0], iso_lock)
         return
 
@@ -458,26 +461,32 @@ def trial(name, temp, iso_lock):
         code, variables = firmware()
         machine = target
         if installed(target):
-            print(f"Open the installed disk for {name}.", flush=True)
+            print(f"Open the installed disk for {name}.", file=log, flush=True)
         else:
             if target.exists() or target.is_symlink():
                 raise ValueError(f"The disk for {name} already exists and has an invalid ISO record.")
-            print(f"Install {name} on a new virtual disk.", flush=True)
+            print(f"Install {name} on a new virtual disk.", file=log, flush=True)
             machine = temp / "machine"
             image.seek(0)
             install(machine, temp, image, checksum, code, variables)
         if image_stamp(image) != before:
             raise ValueError("The ISO changed while it was in use. Run ./try.py again.")
-    desktop(machine, target, temp, code, iso_lock)
+    if not command:
+        return desktop(machine, target, temp, code, iso_lock)
+    fresh = machine != target
+    if fresh:
+        machine.rename(target)
+    try:
+        return execute(command, temp, target, iso_lock)
+    except BaseException:
+        if fresh and (STORE / "current").resolve() != target:
+            shutil.rmtree(target)
+        raise
 
 
-def execute(args, work):
-    current = STORE / "current"
-    if not current.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", os.readlink(current)):
-        raise ValueError("Run ./try.py to install a test disk first.")
-    base = STORE / os.readlink(current)
-    if not installed(base):
-        raise ValueError("The current test disk is unavailable.")
+def execute(args, temp, base, iso_lock):
+    work = temp / "overlay"
+    work.mkdir()
     for name in ("vars.fd", "key"):
         shutil.copy2(base / name, work / name)
     if (base / "known_hosts").is_file():
@@ -490,6 +499,8 @@ def execute(args, work):
                           text=True) as guest:
         try:
             ssh = check_boot(guest, work)
+            remember(base, temp)
+            fcntl.flock(iso_lock, fcntl.LOCK_UN)
             return subprocess.run([*ssh, shlex.join(args)], cwd=work).returncode
         finally:
             if guest.poll() is None:
@@ -520,13 +531,10 @@ def main(args):
         for old in STORE.iterdir():
             if old.name.startswith(".try-") and old.is_dir() and not old.is_symlink():
                 shutil.rmtree(old)
-        if remote:
-            with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
-                return execute(args[2:], Path(folder))
         with iso.locked() as iso_lock:
-            name = iso.select(args[0] if args else None)
+            name = iso.select(args[0] if args and not remote else None)
             with tempfile.TemporaryDirectory(prefix=".try-", dir=STORE) as folder:
-                trial(name, Path(folder), iso_lock)
+                return trial(name, Path(folder), iso_lock, args[2:] if remote else None)
     finally:
         os.close(lock)
 
