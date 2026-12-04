@@ -19,10 +19,16 @@ COMMAND = Path("usr/bin/omarchy-desktop-icons-anser")
 
 
 def native_available():
-    return (ROOT / MANIFEST).is_file() and subprocess.run(
+    if not (ROOT / MANIFEST).is_file():
+        return False
+    result = subprocess.run(
         ["/usr/bin/anser", "_packages", "owner", "/" + str(MANIFEST)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    ).returncode == 0
+        stdout=subprocess.DEVNULL,
+    )
+    if result.returncode == 2:
+        return False
+    result.check_returncode()
+    return True
 
 
 def sections(patch):

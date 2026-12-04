@@ -32,3 +32,14 @@ class PackageTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("package database", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_missing_database_is_not_initialized_by_an_inventory_query(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = directory / "pacman.conf"
+        database = directory / "database"
+        database.mkdir()
+        config.write_text(f"[options]\nDBPath = {database}\n")
+        result = self.run_anser("_packages", "inventory", config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("package database", result.stderr)
+        self.assertEqual(list(database.iterdir()), [])

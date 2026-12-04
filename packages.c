@@ -1,6 +1,7 @@
 #include "anser.h"
 
 #include <alpm.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -219,6 +220,8 @@ static alpm_db_t *register_repo(alpm_handle_t *handle, const char *name, json_ob
 static alpm_handle_t *open_database(struct package_config settings, const char *dbpath, bool repos,
                                     struct transaction *transaction)
 {
+    if (!strcmp(dbpath, settings.dbpath) && !regular(strf("%s/local/ALPM_DB_VERSION", dbpath), NULL))
+        fatal("Cannot read the installed package database at %s: missing database version.", dbpath);
     alpm_errno_t error;
     alpm_handle_t *handle = alpm_initialize(settings.root, dbpath, &error);
     if (!handle)
@@ -266,9 +269,33 @@ static alpm_handle_t *open_database(struct package_config settings, const char *
 
 static alpm_list_t *installed_packages(alpm_handle_t *handle)
 {
-    alpm_list_t *packages = alpm_db_get_pkgcache(alpm_get_localdb(handle));
+    alpm_db_t *local = alpm_get_localdb(handle);
+    alpm_list_t *packages = alpm_db_get_pkgcache(local);
     if (!packages && alpm_errno(handle) != ALPM_ERR_OK)
         check_alpm(handle, -1, "Cannot read the installed package database");
+    /* libalpm can skip a damaged entry and still return the other packages. */
+    const char *path = strf("%s/local", alpm_option_get_dbpath(handle));
+    DIR *dir = opendir(path);
+    if (!dir)
+        system_error("Cannot open the local package database", path);
+    size_t entries = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno) system_error("Cannot read the local package database", path);
+            break;
+        }
+        if (entry->d_name[0] == '.' || !strcmp(entry->d_name, "ALPM_DB_VERSION"))
+            continue;
+        struct stat st;
+        if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) < 0)
+            system_error("Cannot inspect the local package database", path);
+        if (S_ISDIR(st.st_mode)) entries++;
+    }
+    closedir(dir);
+    if (entries != alpm_list_count(packages))
+        fatal("Incomplete installed package database at %s.", path);
     return packages;
 }
 
@@ -886,7 +913,7 @@ int package_command(int argc, char **argv)
     if ((!strcmp(action, "owner") || !strcmp(action, "files") || !strcmp(action, "manifest")) && argc == 2) {
         struct package_config settings = read_config(CONFIG);
         alpm_handle_t *handle = open_database(settings, settings.dbpath, false, NULL);
-        int rc = 1;
+        int rc = 2;  /* Valid query, no matching package. Database errors exit with status 1. */
         if (!strcmp(action, "owner")) {
             const char *path = argv[1] + (argv[1][0] == '/');
             for (alpm_list_t *i = installed_packages(handle); i; i = i->next) {
