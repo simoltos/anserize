@@ -40,7 +40,8 @@ def user_settings(policy, home, state, apply, write, declarative):
     if declarative:
         target = desired + "\n" if desired else None
         if current != target:
-            print(f"{'Set' if apply else 'Would set'} default agent for {home.name}", flush=True)
+            before = current.strip() if current else "no agent selected"
+            print(f"Default agent: {before} -> {desired or 'no agent selected'}", flush=True)
             if apply and target is None:
                 path.unlink(missing_ok=True)
             elif apply:

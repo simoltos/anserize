@@ -1,7 +1,9 @@
 #!/usr/bin/python3 -BE
 """Apply preferences with the permissions of the account that owns them."""
 
+from contextlib import redirect_stdout
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ import tempfile
 import firefox_addons
 import firefox_assets
 import manage
+import user_diff
 from defaults import set_defaults
 from files import user_file
 
@@ -36,16 +39,21 @@ end
 """
 
 
-def setting(path, text, apply):
+def setting(path, text, apply, preview=None):
     old = path.read_text() if path.is_file() else None
     if old == text:
         return False
-    print(f"{'Set' if apply else 'Would set'} {path}", flush=True)
-    if apply:
-        if text is None:
-            path.unlink(missing_ok=True)
+    if not apply:
+        if preview is None:
+            user_diff.file_edit(path, old, text)
         else:
-            manage.write(user_file(path), text)
+            preview(old, text)
+        return True
+    print(f"{'Remove' if text is None else 'Set'} {path}", flush=True)
+    if text is None:
+        path.unlink(missing_ok=True)
+    else:
+        manage.write(user_file(path), text)
     return True
 
 
@@ -57,6 +65,10 @@ def hyprland_text(original, plan):
             if not marker or not close or start in rest or end in rest:
                 raise ValueError(f"Invalid managed Hyprland section {start.strip()}.")
             original = head + rest
+    return START + GESTURE + END + original.rstrip("\n") + "\n" + SETTINGS + hyprland_settings(plan) + END_SETTINGS
+
+
+def hyprland_settings(plan):
     natural = str(plan["natural_scroll"]).lower()
     dynamic = str(plan["dynamic_workspaces"]).lower()
     settings = ("hl.gesture = anser_gesture\n"
@@ -64,7 +76,7 @@ def hyprland_text(original, plan):
                 f"gestures = {{ workspace_swipe_create_new = {dynamic} }} }})\n")
     if plan["workspace_swipe"]:
         settings += 'hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })\n'
-    return START + GESTURE + END + original.rstrip("\n") + "\n" + SETTINGS + settings + END_SETTINGS
+    return settings
 
 
 def hyprland_config(path, plan, apply):
@@ -73,8 +85,20 @@ def hyprland_config(path, plan, apply):
     source = path if path.is_file() else manage.UPSTREAM / "config/hypr/hyprland.lua"
     original = source.read_text()
     text = hyprland_text(original, plan)
-    if not apply or (path.is_file() and text == original):
-        return setting(path, text, apply)
+    if path.is_file() and text == original:
+        return False
+    if not apply:
+        # Only interpret the Lua Anser generates. Other Lua can compute values at runtime.
+        section = original.partition(SETTINGS)[2].partition(END_SETTINGS)[0]
+        values = re.search(r"natural_scroll = (true|false).*workspace_swipe_create_new = (true|false)", section)
+        previous = {}
+        if values and START + GESTURE + END in original:
+            saved = {"natural_scroll": values[1] == "true", "dynamic_workspaces": values[2] == "true",
+                     "workspace_swipe": 'action = "workspace"' in section}
+            if hyprland_settings(saved) == section:
+                previous = saved
+        user_diff.hyprland(previous, plan)
+        return True
     # Validate our Lua without loading session-only Omarchy callbacks in the verifier.
     with tempfile.TemporaryDirectory(prefix="anser-hypr-") as runtime:
         candidate = Path(runtime) / "settings.lua"
@@ -121,16 +145,24 @@ def apply_preferences(plan, home, apply):
         template = target if target.is_file() else manage.UPSTREAM / "config/ghostty/config"
         text = template.read_text()
         new, count = SIZE.subn(f"font-size = {points}", text)
-        setting(target, new if count else text.rstrip("\n") + f"\nfont-size = {points}\n", apply)
+        setting(target, new if count else text.rstrip("\n") + f"\nfont-size = {points}\n", apply, user_diff.font)
 
     cmdline = config / "nvim/lua/plugins/anserize-cmdline.lua"
-    setting(cmdline, NOICE if plan["editor"]["cmdline"] == "bottom" else None, apply)
+
+    def cmdline_mode(text):
+        if text is None:
+            return "Neovim default (no override)"
+        return "bottom" if text == NOICE else "custom Lua configuration"
+
+    setting(cmdline, NOICE if plan["editor"]["cmdline"] == "bottom" else None, apply,
+            lambda old, new: user_diff.change("apps.neovim.cmdline", cmdline_mode(old), cmdline_mode(new)))
     layout_file = home / ".local/state/omarchy/workspace-layouts/default.lua"
     layout = plan.get("workspace", {}).get("default")
     previous_layout = layout_file.read_text() if layout_file.is_file() else None
     hypr_file = config / "hypr/hyprland.lua"
     previous_hypr = hypr_file.read_text() if hypr_file.is_file() else None
-    layout_changed = setting(layout_file, f'o.workspace_mode({{ default = "{layout}" }})\n' if layout else None, apply)
+    layout_text = f'o.workspace_mode({{ default = "{layout}" }})\n' if layout else None
+    layout_changed = setting(layout_file, layout_text, apply, user_diff.layout)
     changed = False
     try:
         changed = hyprland_config(hypr_file, plan["hyprland"], apply)
@@ -148,13 +180,24 @@ def apply_preferences(plan, home, apply):
     shell_config = config / "omarchy/shell.json"
     stock_shell = manage.UPSTREAM / "config/omarchy/shell.json"
     if shell_config.is_file() or stock_shell.is_file():
+        def pins(old, new):
+            previous = json.loads(old if old is not None else stock_shell.read_text())
+            user_diff.change("dock.pins", json.dumps(previous["dock"]["pinned"]),
+                             json.dumps(json.loads(new)["dock"]["pinned"]))
+
         manage.dock_defaults(shell_config, {"remove": [], "pins": plan["dock"]["pins"]}, stock_shell,
-                             writer=lambda path, value: setting(path, value, apply))
+                             writer=lambda path, value: setting(path, value, apply, pins))
         manage.desktop_icons.reconcile_user(plan.get("desktop_icons", {}), home, apply, manage.write,
                                             declarative=True)
+    previews = {
+        "dictation": user_diff.dictation,
+        "omarchy-menu.jsonc": user_diff.menu,
+        "starship.toml": lambda old, new: user_diff.prompt(
+            old, new, manage.UPSTREAM / "config/starship.toml", manage.ASSETS / "starship.toml"),
+    }
     set_defaults({"menu": plan["menu"], "starship": plan["starship"],
                   "dictation": plan.get("dictation", {})}, config, manage.UPSTREAM, manage.ASSETS,
-                 writer=lambda path, value: setting(path, value, apply))
+                 writer=lambda path, value: setting(path, value, apply, previews.get(path.name)))
     manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write, declarative=True)
 
     browser = plan["browser"]
@@ -192,7 +235,14 @@ def main():
         return
     plan = json.load(sys.stdin)
     if action == "diff":
-        apply_preferences(plan, home, False)
+        output = io.StringIO()
+        try:
+            with redirect_stdout(output):
+                apply_preferences(plan, home, False)
+        finally:
+            sys.stdout.write(output.getvalue())
+        if not output.tell():
+            print("No changes to personal preferences.")
     elif action == "apply":
         state = home / ".local/state/anser"
         state.mkdir(mode=0o700, parents=True, exist_ok=True)

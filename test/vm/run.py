@@ -227,7 +227,7 @@ class PackageRecovery(unittest.TestCase):
         self.assertEqual(font.stat().st_uid, home.stat().st_uid)
         font.write_text("font-size = 18\n")
         profile.unlink()
-        self.assertIn("Would set", self.call(*user, "anser", "diff", "--user").stdout)
+        self.assertIn("apps.ghostty.font_size_pt: 18 pt -> 9 pt", self.call(*user, "anser", "diff", "--user").stdout)
         self.call(*user, "anser", "apply", "--user")
         self.assertIn("font-size = 9", font.read_text())
         self.assertFalse((home / ".local/state/anser/profile-applied").exists())

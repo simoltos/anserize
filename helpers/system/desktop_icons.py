@@ -57,8 +57,11 @@ def preferences(policy, home, state, apply, write, declarative=False):
         changed = False
         for field in FIELDS:
             target = {"value": policy[field]} if field in policy else current(defaults, field)
-            if current(config, field) != target:
-                print(f"{'Set' if apply else 'Would set'} desktop.icons.{field} for {home.name}", flush=True)
+            previous = current(config, field)
+            if previous != target:
+                before = json.dumps(previous["value"]) if previous else "inherited"
+                after = json.dumps(target["value"]) if target else "inherited"
+                print(f"desktop.icons.{field}: {before} -> {after}", flush=True)
                 set_field(config, field, target)
                 changed = True
         if apply:

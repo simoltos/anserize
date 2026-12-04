@@ -19,6 +19,7 @@ UPSTREAM = Path("/usr/share/omarchy")
 def users(action):
     failed = []
     for account in manage.desktop_users():
+        print(f"Personal preferences for {account.pw_name}", flush=True)
         try:
             manage.run_for_user(account, ["/usr/bin/anser", action, "--user"])
         except subprocess.CalledProcessError:

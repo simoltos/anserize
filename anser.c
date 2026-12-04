@@ -200,7 +200,11 @@ static int personal_profile(const char *action, const char *path)
         if (!regular(path, NULL)) {
             removed = true;
             const char *marker = strf("%s/.local/state/anser/profile-applied", account->pw_dir);
-            if (!regular(marker, NULL)) return 0;
+            if (!regular(marker, NULL)) {
+                if (!strcmp(action, "diff"))
+                    puts("No personal profile to apply.");
+                return 0;
+            }
         }
     }
     json_object *options = removed ? parse_asr(path, "") : read_asr(path);
