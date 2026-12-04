@@ -399,7 +399,7 @@ json_object *user_plan(json_object *options, const char *source)
     const char *const icon_options[] = {"enable", "size", "spacing"};
     for (size_t i = 0; i < LENGTH(icon_options); i++) {
         const char *name = strf("desktop.icons.%s", icon_options[i]);
-        if (get(options, name))
+        if (!strcmp(icon_options[i], "enable") || get(options, name))
             assign(plan, "desktop_icons", icon_options[i], get(all, name));
     }
     agent_plan(plan, all, options, source);

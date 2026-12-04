@@ -146,7 +146,6 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] != ["provision"] or os.geteuid() == 0:
             raise ValueError("Run provision as the desktop user.")
-        rules = json.loads(Path("/var/lib/anser/desktop.json").read_text())
-        reconcile(rules.get("browser", {}), True)
+        os.execv("/usr/bin/anser", ["anser", "apply", "--user"])
     except (OSError, ValueError, RuntimeError, configparser.Error, subprocess.SubprocessError) as error:
         sys.exit(f"Firefox add-ons: {error}")

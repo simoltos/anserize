@@ -16,6 +16,7 @@ import firefox_addons
 import firefox_assets
 import manage
 from defaults import set_defaults
+from files import user_file
 
 
 SIZE = re.compile(r"(?m)^[ \t]*font-size[ \t]*=[^\n]*$")
@@ -44,10 +45,7 @@ def setting(path, text, apply):
         if text is None:
             path.unlink(missing_ok=True)
         else:
-            target = path.resolve()
-            if path.is_symlink() and target.is_file() and target.stat().st_uid != os.geteuid():
-                target = path
-            manage.write(target, text)
+            manage.write(user_file(path), text)
     return True
 
 

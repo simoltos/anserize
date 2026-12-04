@@ -1,8 +1,18 @@
 """Set file associations and route Omarchy file actions to Folio."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
+
+
+def user_file(path):
+    """Keep links to personal dotfiles. Replace a link to a system template locally."""
+    target = path.resolve()
+    if path.is_symlink() and (not target.is_file() or target.stat().st_uid != os.geteuid()
+                              or not os.access(target.parent, os.W_OK)):
+        return path
+    return target
 
 
 def set_entries(text, section, values, *, keep_choices=False):

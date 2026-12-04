@@ -427,22 +427,17 @@ def apply_system_rules(policy):
         lambda m: "" if m[1] in policy["remove"] or "mailto" in roles else m[0],
         text,
     )
-    command = f"{LOCAL}/firefox_addons.py provision\n"
-    if policy.get("browser") and command not in text:
+    # Older images called separate helpers with the machine's browser and agent
+    # settings. Provision personal preferences only from the owner's profile.
+    for legacy in (f"{LOCAL}/firefox_addons.py provision\n",
+                   f"/usr/bin/python3 -BE {LOCAL}/manage.py agent-user\n"):
+        text = text.replace(legacy, "")
+    command = "/usr/bin/anser apply --user\n"
+    if command not in text:
         anchor = "omarchy-done mark finalize-user"
-        if anchor not in text:
-            raise ValueError(f"Cannot find the final user setup step in {provision}.")
-        text = text.replace(anchor, command + anchor, 1)
-    command = f"/usr/bin/python3 -BE {LOCAL}/manage.py agent-user\n"
-    agents = policy.get("agents", {})
-    if agents.get("default") or agents.get("install"):
-        if command not in text:
-            anchor = "omarchy-done mark finalize-user"
-            if text.count(anchor) != 1:
-                raise ValueError(f"Cannot find the final user setup step in {provision}.")
-            text = text.replace(anchor, command + anchor, 1)
-    else:
-        text = text.replace(command, "")
+        if text.count(anchor) != 1:
+            raise ValueError(f"Cannot identify the final user setup step in {provision}.")
+        text = text.replace(anchor, command + anchor)
     changed |= write(provision, text)
     refresh = Path("/usr/bin/omarchy-refresh-applications")
     text = refresh.read_text()
@@ -544,7 +539,7 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["icons-user"]:
             desktop_icons.refresh_sessions(False, True)
         elif sys.argv[1:] == ["agent-user"]:
-            reconcile_user(rules.get("agents", {}), Path.home(), True, write)
+            os.execv("/usr/bin/anser", ["anser", "apply", "--user"])
         elif sys.argv[1:] == ["stock-neovim"]:
             editor = rules["defaults"].get("editor", {})
             if editor.get("stock_neovim"):

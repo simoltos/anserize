@@ -7,6 +7,11 @@ from pathlib import Path
 import subprocess
 import time
 
+if __package__:
+    from .files import user_file
+else:
+    from files import user_file
+
 
 PLUGIN = "omarchy.desktop-icons"
 DEFAULTS = Path("/usr/share/omarchy/config/omarchy/shell.json")
@@ -44,7 +49,7 @@ def set_field(config, field, target):
 
 
 def preferences(policy, home, state, apply, write, declarative=False):
-    path = (home / ".config/omarchy/shell.json").resolve()
+    path = user_file(home / ".config/omarchy/shell.json")
     source = path if path.is_file() else DEFAULTS
     config = json.loads(source.read_text())
     if declarative:
