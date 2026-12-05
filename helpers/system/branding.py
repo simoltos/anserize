@@ -26,6 +26,7 @@
 # OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+import base64
 import hashlib
 import json
 import os
@@ -54,7 +55,8 @@ def prepare_assets(upstream, assets, write):
     plymouth = default / "plymouth"
     logo = assets / "logo.png"
     stock = plymouth / "logo.png"
-    write(stock_asset(assets, stock.read_bytes()), logo.read_bytes())
+    if stock.is_file():
+        write(stock_asset(assets, stock.read_bytes()), logo.read_bytes())
     write(
         stock_asset(assets, (upstream / "logo.txt").read_bytes()),
         (assets / "logo.txt").read_bytes(),
@@ -65,53 +67,54 @@ def prepare_assets(upstream, assets, write):
             ["magick", path, "-alpha", "extract", "-depth", "8", "gray:-"]
         )
 
-    shape = alpha(stock)
-    preview = Path("/usr/bin/omarchy-plymouth-preview").read_text()
-    preview = preview.replace('\nimv -f "$output_path"\n', "\n")
-    env = {**os.environ, "OMARCHY_PATH": str(upstream), "MAGICK_THREAD_LIMIT": "1"}
-    with tempfile.TemporaryDirectory() as work:
-        output = Path(work) / "preview.png"
-        for folder in [plymouth, *sorted((upstream / "themes").glob("*/"))]:
-            if folder == plymouth:
-                replacement = logo
-                background, foreground = "#1a1b26", "#c0caf5"
-            else:
-                original = folder / "unlock.png"
-                if not existing_file(original) or alpha(original) != shape:
-                    continue
-                colors = tomllib.loads((folder / "colors.toml").read_text())
-                background, foreground = colors["background"], colors["foreground"]
-                replacement = stock_asset(assets, original.read_bytes())
-                data = subprocess.check_output(
-                    [
-                        "magick",
-                        logo,
-                        "-channel",
-                        "RGB",
-                        "-fill",
-                        colors["accent"],
-                        "-colorize",
-                        "100",
-                        "+channel",
-                        "-strip",
-                        "PNG32:-",
-                    ],
-                    env=env,
-                )
-                write(replacement, data)
-            original_preview = folder / "preview-unlock.png"
-            if existing_file(original_preview):
-                subprocess.run(
-                    ["bash", "-s", "--", background, foreground, replacement, output],
-                    input=preview,
-                    text=True,
-                    env=env,
-                    check=True,
-                )
-                write(
-                    stock_asset(assets, original_preview.read_bytes()),
-                    output.read_bytes(),
-                )
+    if stock.is_file() and Path("/usr/bin/omarchy-plymouth-preview").is_file():
+        shape = alpha(stock)
+        preview = Path("/usr/bin/omarchy-plymouth-preview").read_text()
+        preview = preview.replace('\nimv -f "$output_path"\n', "\n")
+        env = {**os.environ, "OMARCHY_PATH": str(upstream), "MAGICK_THREAD_LIMIT": "1"}
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "preview.png"
+            for folder in [plymouth, *sorted((upstream / "themes").glob("*/"))]:
+                if folder == plymouth:
+                    replacement = logo
+                    background, foreground = "#1a1b26", "#c0caf5"
+                else:
+                    original = folder / "unlock.png"
+                    if not existing_file(original) or alpha(original) != shape:
+                        continue
+                    colors = tomllib.loads((folder / "colors.toml").read_text())
+                    background, foreground = colors["background"], colors["foreground"]
+                    replacement = stock_asset(assets, original.read_bytes())
+                    data = subprocess.check_output(
+                        [
+                            "magick",
+                            logo,
+                            "-channel",
+                            "RGB",
+                            "-fill",
+                            colors["accent"],
+                            "-colorize",
+                            "100",
+                            "+channel",
+                            "-strip",
+                            "PNG32:-",
+                        ],
+                        env=env,
+                    )
+                    write(replacement, data)
+                original_preview = folder / "preview-unlock.png"
+                if existing_file(original_preview):
+                    subprocess.run(
+                        ["bash", "-s", "--", background, foreground, replacement, output],
+                        input=preview,
+                        text=True,
+                        env=env,
+                        check=True,
+                    )
+                    write(
+                        stock_asset(assets, original_preview.read_bytes()),
+                        output.read_bytes(),
+                    )
 
     messages = {}
     for path in (default / "i18n").glob("*/cli.json"):
@@ -254,6 +257,23 @@ def set_branding(upstream, local, write):
             changed |= write(
                 catalog, json.dumps(data, ensure_ascii=False, indent=2) + "\n"
             )
+
+    splash = default / "splash/ui/Logo.qml"
+    if splash.is_file():
+        # The initramfs copies QML, but no external art. Embed the same logo
+        # for the greeter and for the early LUKS passphrase screen.
+        png = base64.b64encode((assets / "logo.png").read_bytes()).decode()
+        qml = ('import QtQuick\nItem {\n  property color color\n  width: 810; height: 190\n'
+               '  Image { anchors.fill: parent; fillMode: Image.PreserveAspectFit; '
+               'source: "data:image/png;base64,' + png + '" }\n}\n')
+        pending = assets / "splash-rebuild"
+        if splash.read_text() != qml:
+            if os.path.ismount("/boot"):
+                pending.touch()
+            changed |= write(splash, qml)
+        if pending.exists() and os.path.ismount("/boot"):
+            subprocess.run(["mkinitcpio", "-P"], check=True)
+            pending.unlink()
 
     shell = Path("/usr/bin/omarchy-launch-shell")
     text = shell.read_text()

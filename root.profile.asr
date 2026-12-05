@@ -1,28 +1,27 @@
 apps {
   ghostty {
     enable = true;
-    default = ["terminal"];
   }
   foot.enable = false;
 
   firefox {
     enable = true;
-    default = ["browser", "pdf"];
     exclude_schemes = ["mailto"];
   }
   chromium.enable = false;
   evince.enable = false;
   papers.enable = false;
+  pi.enable = false;
+  fantasi.enable = false;
+  flowtunes.enable = false;
 
   neovim {
-    default = ["editor", "markdown"];
     omarchy = true;
   }
   obsidian.enable = false;
 
   folio {
     enable = true;
-    default = ["file_manager"];
   }
   nautilus.enable = false;
 
@@ -35,6 +34,7 @@ apps {
   qemu.enable = true;
 }
 
+aur.enable = false;
 packages.install = ["cjson"];
 
 webapps {
@@ -52,9 +52,4 @@ webapps {
 desktop {
   icons.provider = true;
   branding = "anser";
-}
-agents {
-  exclude = ["grok", "grokbot"];
-  login_feedback = true;
-  claude.show_in_panel = false;
 }

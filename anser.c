@@ -10,7 +10,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define PROFILE "/etc/anser/root.profile.asr"
+#define PROFILE "/etc/anser/profile.asr"
+#define LEGACY_PROFILE "/etc/anser/root.profile.asr"
 #define STATE "/var/lib/anser"
 #define APPLIED STATE "/applied.asr"
 #define HANDLER "/usr/lib/anser/handle-system.py"
@@ -79,28 +80,58 @@ static void clear_record(const char *path)
         system_error("Cannot remove", path);
 }
 
-static json_object *package_profile(const char *name, const char **contents, const char **updated)
+static const char *system_profile(void)
 {
-    *contents = read_file(PROFILE);
-    json_object *options = parse_asr(PROFILE, *contents);
-    check_scope(options, PROFILE, false);
-    /* Validate the original list before editing its source representation. */
-    json_object *plan = make_plan(options, PROFILE);
-    *updated = with_package(*contents, options, name);
-    json_object_put(options);
-    if (*updated != *contents) {
-        json_object_put(plan);
-        options = parse_asr(PROFILE, *updated);
-        plan = make_plan(options, PROFILE);
-        json_object_put(options);
+    if (regular(LEGACY_PROFILE, NULL)) {
+        if (!regular(PROFILE, NULL)) return LEGACY_PROFILE;
+        /* The old installer kept the original mixed file after splitting it. */
+        if (regular(LEGACY_PROFILE ".previous", NULL) &&
+            !strcmp(read_file(PROFILE), read_file(LEGACY_PROFILE ".previous")))
+            return LEGACY_PROFILE;
     }
+    return PROFILE;
+}
+
+/* Scoped files from earlier installations kept application roles in the
+   machine file. Import them for default operations without editing that file. */
+static json_object *system_options(const char *path, const char *contents, bool implicit)
+{
+    if (implicit && !strcmp(path, LEGACY_PROFILE)) {
+        json_object *parts = split_profile(path, contents);
+        json_object *options = parse_asr(path, string_at(parts, "root"));
+        json_object_put(parts);
+        return options;
+    }
+    return parse_asr(path, contents);
+}
+
+static const char *profile_contents(const char *path)
+{
+    return regular(path, NULL) ? read_file(path) : "";
+}
+
+static json_object *package_profile(const char *path, const char *name, const char **contents, const char **updated)
+{
+    *contents = profile_contents(path);
+    json_object *initial = system_options(path, *contents, true);
+    check_scope(initial, path, false);
+    json_object_put(make_plan(initial, path));
+    json_object_put(initial);
+    json_object *original = parse_asr(path, *contents);
+    *updated = with_package(*contents, original, name);
+    json_object_put(original);
+    json_object *options = system_options(path, *updated, true);
+    check_scope(options, path, false);
+    json_object *plan = make_plan(options, path);
+    json_object_put(options);
     return plan;
 }
 
 static int install_one(const char *name, json_object *pending)
 {
+    const char *path = system_profile();
     const char *contents, *updated;
-    json_object *plan = package_profile(name, &contents, &updated);
+    json_object *plan = package_profile(path, name, &contents, &updated);
     if (!get(pending, name)) {
         json_object_object_add(pending, name, json_object_new_boolean(true));
         save_state(PENDING, pending);
@@ -131,11 +162,11 @@ static int install_one(const char *name, json_object *pending)
     }
 
     /* A text editor may have saved the profile during package downloads. */
-    if (strcmp(contents, read_file(PROFILE)))
-        json_object_put(package_profile(name, &contents, &updated));
+    if (strcmp(contents, profile_contents(path)))
+        json_object_put(package_profile(path, name, &contents, &updated));
     if (updated != contents)
-        write_atomic(PROFILE, updated);
-    printf("Recorded %s in %s.\n", name, PROFILE);
+        write_atomic(path, updated);
+    printf("Recorded %s in %s.\n", name, path);
     json_object_object_del(pending, name);
     if (json_object_object_length(pending))
         save_state(PENDING, pending);
@@ -195,9 +226,11 @@ static int personal_profile(const char *action, const char *path)
     struct passwd *account = getpwuid(geteuid());
     if (!account)
         fatal("Cannot find the current account.");
+    bool implicit = !path;
     bool removed = false;
     if (!path) {
-        path = strf("%s/.config/anser/user.profile.asr", account->pw_dir);
+        path = strf("%s/.config/anser/profile.asr", account->pw_dir);
+        if (!regular(path, NULL)) path = strf("%s/.config/anser/user.profile.asr", account->pw_dir);
         if (!regular(path, NULL)) {
             removed = true;
             const char *marker = strf("%s/.local/state/anser/profile-applied", account->pw_dir);
@@ -209,6 +242,17 @@ static int personal_profile(const char *action, const char *path)
         }
     }
     json_object *options = removed ? parse_asr(path, "") : read_asr(path);
+    if (implicit && !removed && !access(LEGACY_PROFILE, R_OK) && !access(PROFILE, R_OK) &&
+        !access(LEGACY_PROFILE ".previous", R_OK) && !strcmp(system_profile(), LEGACY_PROFILE)) {
+        json_object *parts = split_profile(LEGACY_PROFILE, read_file(LEGACY_PROFILE));
+        json_object *former = parse_asr(LEGACY_PROFILE, string_at(parts, "user"));
+        json_object_object_foreach(former, key, value) {
+            if (!get(options, key))
+                json_object_object_add(options, key, json_object_get(value));
+        }
+        json_object_put(former);
+        json_object_put(parts);
+    }
     json_object *plan = user_plan(options, path);
     json_object_object_add(plan, "profile_removed", json_object_new_boolean(removed));
     if (check)
@@ -284,7 +328,7 @@ int main(int argc, char **argv)
     }
     if (user)
         return personal_profile(action, supplied);
-    const char *path = supplied ? supplied : PROFILE;
+    const char *path = supplied ? supplied : system_profile();
     int lock = -1;
     if (!check) {
         if (access("/usr/share/omarchy/version", R_OK) != 0 || access(HANDLER, X_OK) != 0)
@@ -306,7 +350,7 @@ int main(int argc, char **argv)
         return result;
     }
     const char *contents = read_file(path);
-    json_object *options = parse_asr(path, contents);
+    json_object *options = system_options(path, contents, !supplied);
     check_scope(options, path, false);
     json_object *plan = make_plan(options, path);
     if (check) {

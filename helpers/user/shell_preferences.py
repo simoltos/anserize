@@ -116,11 +116,21 @@ def icon_set(home, selected, upstream, apply, write):
         return
     if not ICONS_SELECTOR.is_file():
         # Omarchy 4.5 already uses each app's own icon.
-        if selected not in (None, "original"):
+        if selected not in (None, "original", "anser-classic"):
             raise ValueError(f"Icon set {selected} requires Omarchy's icon set selector.")
         return
 
     desired = selected or "papercraft"
+    if desired == "anser-classic":
+        source = Path("/usr/share/anser/classic-icons")
+        directory = home / ".config/omarchy/icons/anser-classic"
+        for icon in sorted(source.glob("*.svg")):
+            target = directory / icon.name
+            if not target.is_file() or target.read_bytes() != icon.read_bytes():
+                if apply:
+                    write(user_file(target), icon.read_bytes())
+                    write(state, "pending\n", 0o600)
+                status = "pending"
     command = ["/usr/bin/omarchy", "icons"]
     options = dict(cwd=home, env=dict(os.environ, OMARCHY_PATH=str(upstream)),
                    check=True, text=True, timeout=30)

@@ -17,13 +17,13 @@ useradd -m -s /bin/bash anser-second
 for user in tester anser-second; do
   runuser -u "$user" -- mkdir -p "/home/$user/.config/anser"
 done
-runuser -u tester -- bash -c 'cat > ~/.config/anser/user.profile.asr' <<'PROFILE'
+runuser -u tester -- bash -c 'cat > ~/.config/anser/profile.asr' <<'PROFILE'
 apps.ghostty.font_size_pt = 14;
 desktop.touchpad.natural_scroll = true;
 desktop.touchpad.workspace_swipe = true;
 desktop.workspaces.dynamic = true;
 PROFILE
-runuser -u anser-second -- bash -c 'echo "apps.ghostty.font_size_pt = 17;" > ~/.config/anser/user.profile.asr'
+runuser -u anser-second -- bash -c 'echo "apps.ghostty.font_size_pt = 17;" > ~/.config/anser/profile.asr'
 anser apply --system
 second=/home/anser-second/.config/ghostty/config
 if test -f "$second" && grep -qx 'font-size = 17' "$second"; then
@@ -36,9 +36,13 @@ grep -qx 'font-size = 17' "$second"
 test "$(stat -c '%U' "$second")" = anser-second
 
 # Give this guest its own graphical session. SSH can query the compositor directly.
-mkdir -p /etc/sddm.conf.d
-printf '%s\n' '[Autologin]' 'User=tester' 'Session=hyprland-uwsm.desktop' >/etc/sddm.conf.d/99-anser-vm-test.conf
-systemctl restart sddm
+if systemctl is-active --quiet greetd; then
+  grep -q '^\[initial_session\]$' /etc/greetd/config.toml
+else
+  mkdir -p /etc/sddm.conf.d
+  printf '%s\n' '[Autologin]' 'User=tester' 'Session=hyprland-uwsm.desktop' >/etc/sddm.conf.d/99-anser-vm-test.conf
+  systemctl restart sddm
+fi
 runuser -u tester -- bash -eu <<'CHECK'
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 for ((i=0; i<60; i++)); do
@@ -56,7 +60,7 @@ hyprctl dispatch 'hl.dsp.focus({ workspace = "9" })'
 test "$(hyprctl -j activeworkspace | jq -r .id)" = 9
 hyprctl dispatch "hl.dsp.focus({ workspace = \"$before\" })"
 # Remove a setting and reconcile deliberate drift in an active session.
-sed -i '/natural_scroll/d' ~/.config/anser/user.profile.asr
+sed -i '/natural_scroll/d' ~/.config/anser/profile.asr
 sed -i 's/^font-size = 14/font-size = 18/' ~/.config/ghostty/config
 anser apply --user
 test -z "$(hyprctl configerrors)"

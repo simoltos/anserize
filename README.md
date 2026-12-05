@@ -37,11 +37,11 @@ Each desktop account applies the selected personal settings with its own permiss
 
 You can use `doas` for the privileged commands. An unprivileged `anser apply` prints a warning and applies the current user's profile. The explicit `--user` command requires no elevation.
 
-To adopt the supplied personal profile, first check whether `~/.config/anser/user.profile.asr` already exists. If it is absent, run these commands as the desktop user.
+To adopt the supplied personal profile, first check whether `~/.config/anser/profile.asr` already exists. If it is absent, run these commands as the desktop user.
 
 ```sh
 install -d -m700 ~/.config/anser
-install -m600 /usr/share/anser/user.profile.asr ~/.config/anser/user.profile.asr
+install -m600 /usr/share/anser/user.profile.asr ~/.config/anser/profile.asr
 ```
 
 Edit your personal profile, then run `anser diff --user` and `anser apply --user`. The supplied profile enables natural scrolling, a horizontal three-finger workspace gesture, and workspace creation past the last workspace. It also selects Firefox extensions. Supply the signed local XPI files before installation if you select those extensions. [Settings and extension sources](PROFILE.md)
@@ -54,7 +54,7 @@ Anser reloads Hyprland in an active session when it changes the input settings. 
 sudo anser install cjson
 ```
 
-Anser verifies the package and records it in `packages.install` in the active system profile. An existing dependency can become an explicit request without a reinstall. You can also edit the list with `sudoedit /etc/anser/root.profile.asr` and run `sudo anser apply --system`.
+Anser verifies the package and records it in `packages.install` in the active system profile. An existing dependency can become an explicit request without a reinstall. You can also edit the list with `sudoedit /etc/anser/profile.asr` and run `sudo anser apply --system`.
 
 Anser reads the configured repositories, mirrors, cache paths, and signature settings through `pacman-conf`. It tries the active catalogs first. When a request needs new catalogs, Anser verifies them separately and prepares a consistent repository upgrade. A cache entry must contain the files needed for signature verification.
 

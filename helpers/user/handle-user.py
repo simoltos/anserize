@@ -18,6 +18,7 @@ import firefox_addons
 import firefox_assets
 import manage
 import shell_preferences
+import personal_policy
 import user_diff
 from defaults import set_defaults
 from files import user_file
@@ -200,6 +201,7 @@ def apply_preferences(plan, home, apply):
     set_defaults({"menu": plan["menu"], "starship": plan["starship"],
                   "dictation": plan.get("dictation", {})}, config, manage.UPSTREAM, manage.ASSETS,
                  writer=lambda path, value: setting(path, value, apply, previews.get(path.name)))
+    personal_policy.reconcile(plan, home, manage.UPSTREAM, apply, manage.write)
     manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write, declarative=True)
 
     browser = plan["browser"]

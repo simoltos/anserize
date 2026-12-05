@@ -74,7 +74,7 @@ class SystemFiles:
             if current == original:
                 continue
             # A package may have removed the already-restored stock file.
-            if current is None and record.get("applied", digest(None)) != digest(None):
+            if "applied" in record and digest(current) != record["applied"]:
                 continue
             if original is None:
                 path.unlink(missing_ok=True)

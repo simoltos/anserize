@@ -99,6 +99,8 @@ def main():
     packages = plan.setdefault("packages", {})
     wanted = set(packages.get("install", []))
     removed = set(packages.get("remove", []))
+    if not previous.get("aur", {}).get("enable", True) and plan.get("aur", {}).get("enable", True):
+        wanted.add("yay")
     image = Path("/mnt/anserize-input").is_mount()
     for package, enabled in plan["package_apps"].items():
         if package == "omarchy-nvim" and image:

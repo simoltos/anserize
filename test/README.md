@@ -18,7 +18,7 @@ The package tests generate a signing key and two local mirrors in the guest. The
 | --- | --- |
 | New package, dependency, repeat install | Package contents, install reason, and profile entry. |
 | Adopt an installed dependency | Record it once, preserve its version, and retain it when the profile releases it. |
-| System profile drift and a pinned package | Restore the missing stock application and keep the verified Folio manifest despite a same-name repository package. |
+| System profile drift and Folio updates | Restore the missing stock application and upgrade Folio from the configured repository. |
 | Partial upgrade control | Two dependency conflicts precede a transaction that succeeds but breaks an ELF reader. |
 | Full repository upgrade control | A rebuilt reader works. A program outside the catalog can still lose its library. |
 | Trial installation and later rebuild | Keep the working application and profile. Retry automatically with the compatible signed release. |

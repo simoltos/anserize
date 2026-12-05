@@ -1,0 +1,173 @@
+diff --git a/usr/bin/omarchy b/usr/bin/omarchy
+--- a/usr/bin/omarchy
++++ b/usr/bin/omarchy
+@@ -53,6 +53,7 @@
+ GROUP_DESCRIPTIONS[crash]="Crash notification controls"
+ GROUP_DESCRIPTIONS[finalize]="Finalize user setup"
+ GROUP_DESCRIPTIONS[default]="Default application selection"
++GROUP_DESCRIPTIONS[desktop]="Desktop icons and their appearance"
+ GROUP_DESCRIPTIONS[dev]="Omarchy development tools"
+ GROUP_DESCRIPTIONS[device]="Hardware controls and settings"
+ GROUP_DESCRIPTIONS[disk]="Disk performance helpers"
+diff --git a/usr/share/omarchy/default/hypr/workspace-modes.lua b/usr/share/omarchy/default/hypr/workspace-modes.lua
+--- a/usr/share/omarchy/default/hypr/workspace-modes.lua
++++ b/usr/share/omarchy/default/hypr/workspace-modes.lua
+@@ -84,6 +84,17 @@
+   return default_mode == "floating"
+ end
+
++function M.floating_monitors()
++  local names = {}
++  for _, monitor in ipairs(hl.get_monitors()) do
++    local workspace = monitor.active_workspace
++    if not monitor.is_mirror and not monitor.active_special_workspace and workspace and floating_workspace(workspace.id) then
++      names[#names + 1] = monitor.name
++    end
++  end
++  return names
++end
++
+ local function anything_floats()
+   if default_mode == "floating" then
+     return true
+@@ -421,6 +432,7 @@
+     if anything_floats() then
+       set_up_floating()
+     end
++    hl.dispatch(hl.dsp.event("omarchy-workspace-mode"))
+     return
+   end
+
+@@ -440,6 +452,7 @@
+
+   arrange(hl.get_workspace_windows(workspace))
+   sync_open_rules()
++  hl.dispatch(hl.dsp.event("omarchy-workspace-mode"))
+ end
+
+ local function theme_colors()
+diff --git a/usr/share/omarchy/default/i18n/en/menu.json b/usr/share/omarchy/default/i18n/en/menu.json
+--- a/usr/share/omarchy/default/i18n/en/menu.json
++++ b/usr/share/omarchy/default/i18n/en/menu.json
+@@ -1504,5 +1504,34 @@
+   },
+   "update.hardware.trackpad": {
+     "label": "Trackpad"
+-  }
++  },
++  "appearance.desktop": {
++    "label": "Desktop"
++  },
++  "appearance.desktop.enabled": {
++    "label": "Show in Floating"
++  },
++  "appearance.desktop.size": {
++    "label": "Icon Size"
++  },
++  "appearance.desktop.size.small": {
++    "label": "Small"
++  },
++  "appearance.desktop.size.medium": {
++    "label": "Medium"
++  },
++  "appearance.desktop.size.large": {
++    "label": "Large"
++  },
++  "appearance.desktop.spacing": {
++    "label": "Icon Spacing"
++  },
++  "appearance.desktop.spacing.compact": {
++    "label": "Compact"
++  },
++  "appearance.desktop.spacing.normal": {
++    "label": "Normal"
++  },
++  "appearance.desktop.spacing.wide": {
++    "label": "Wide"  }
+ }
+diff --git a/usr/share/omarchy/default/i18n/en/shell.json b/usr/share/omarchy/default/i18n/en/shell.json
+--- a/usr/share/omarchy/default/i18n/en/shell.json
++++ b/usr/share/omarchy/default/i18n/en/shell.json
+@@ -729,5 +729,13 @@
+   "dock.background": "Background",
+   "dock.backgroundAuto": "Auto",
+   "dock.backgroundClear": "Clear",
+-  "dock.backgroundGlassy": "Glassy"
++  "dock.backgroundGlassy": "Glassy",
++  "wifiqr.showPassword": "Show password",
++  "common.open": "Open",
++  "desktopIcons.copyHere": "Copy Here",
++  "desktopIcons.moveHere": "Move Here",
++  "desktopIcons.pin": "Pin to Desktop",
++  "desktopIcons.rename": "Rename",
++  "desktopIcons.reveal": "Show in Files",
++  "desktopIcons.untrusted": "This launcher does not match an installed application."
+ }
+diff --git a/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc b/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
+--- a/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
++++ b/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc
+@@ -89,6 +89,16 @@
+   "appearance.top-bar.position.bottom": {"icon":"󰁅","label":"Bottom Bar","action":"omarchy-bar position bottom"},
+   "appearance.top-bar.position.left": {"icon":"󰁍","label":"Left Bar","action":"omarchy-bar position left"},
+   "appearance.top-bar.position.right": {"icon":"󰁔","label":"Right Bar","action":"omarchy-bar position right"},
++  "appearance.desktop": {"icon":"󰍹","label":"Desktop"},
++  "appearance.desktop.enabled": {"icon":"󰍹","label":"Show in Floating","checked":"[[ $(omarchy-desktop-icons-anser visibility) == \"floating\" ]]","action":"omarchy-desktop-icons-anser visibility toggle"},
++  "appearance.desktop.size": {"icon":"󰕰","label":"Icon Size"},
++  "appearance.desktop.size.small": {"icon":"󰕰","label":"Small","checked":"[[ $(omarchy-desktop-icons-anser size) == \"32\" ]]","action":"omarchy-desktop-icons-anser size 32"},
++  "appearance.desktop.size.medium": {"icon":"󰕰","label":"Medium","checked":"[[ $(omarchy-desktop-icons-anser size) == \"40\" ]]","action":"omarchy-desktop-icons-anser size 40"},
++  "appearance.desktop.size.large": {"icon":"󰕰","label":"Large","checked":"[[ $(omarchy-desktop-icons-anser size) == \"56\" ]]","action":"omarchy-desktop-icons-anser size 56"},
++  "appearance.desktop.spacing": {"icon":"󰕰","label":"Icon Spacing"},
++  "appearance.desktop.spacing.compact": {"icon":"󰕰","label":"Compact","checked":"[[ $(omarchy-desktop-icons-anser spacing) == \"4\" ]]","action":"omarchy-desktop-icons-anser spacing 4"},
++  "appearance.desktop.spacing.normal": {"icon":"󰕰","label":"Normal","checked":"[[ $(omarchy-desktop-icons-anser spacing) == \"8\" ]]","action":"omarchy-desktop-icons-anser spacing 8"},
++  "appearance.desktop.spacing.wide": {"icon":"󰕰","label":"Wide","checked":"[[ $(omarchy-desktop-icons-anser spacing) == \"16\" ]]","action":"omarchy-desktop-icons-anser spacing 16"},
+   "appearance.dock": {"icon":"󱂩","label":"Dock"},
+   "appearance.dock.visibility": {"icon":"󰈈","label":"Dock Visibility"},
+   "appearance.dock.visibility.always": {"icon":"󰈈","label":"Show Dock","checked":"[[ $(omarchy-dock visibility) == \"always\" ]]","action":"omarchy-dock visibility always"},
+diff --git a/usr/share/omarchy/shell/plugins/background/Background.qml b/usr/share/omarchy/shell/plugins/background/Background.qml
+--- a/usr/share/omarchy/shell/plugins/background/Background.qml
++++ b/usr/share/omarchy/shell/plugins/background/Background.qml
+@@ -644,15 +644,26 @@
+       WlrLayershell.layer: WlrLayer.Bottom
+       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+       DesktopClicks { service: root }
+     }
+   }
+
+   // Inline components do not see this file's ids, so each one is handed the service.
+   component DesktopClicks: MouseArea {
+     required property var service
++    readonly property var desktopScreen: QsWindow.window ? QsWindow.window.screen : null
+     anchors.fill: parent
+     acceptedButtons: Qt.LeftButton | Qt.RightButton
++        DropArea {
++          id: wallpaperDrop
++          anchors.fill: parent
++          keys: ["text/uri-list"]
++          readonly property var icons: service.shell && typeof service.shell.firstPartyServiceFor === "function"
++              ? service.shell.firstPartyServiceFor("omarchy.desktop-icons") : null
++          enabled: !!desktopScreen && !!icons && typeof icons.acceptDesktopDrop === "function" && icons.outputs.some(screen => screen.name === desktopScreen.name)
++          onEntered: drag => icons.acceptDesktopDrop(drag)
++          onDropped: drop => icons.desktopDrop(desktopScreen.name, "", wallpaperDrop.mapToGlobal(drop.x, drop.y), drop)
++        }
+     onDoubleClicked: function(mouse) {
+       if (mouse.button === Qt.RightButton) service.openThemeSwitcher()
+       else service.openSelector()
+diff --git a/usr/share/omarchy/shell/plugins/dock/DockWindow.qml b/usr/share/omarchy/shell/plugins/dock/DockWindow.qml
+--- a/usr/share/omarchy/shell/plugins/dock/DockWindow.qml
++++ b/usr/share/omarchy/shell/plugins/dock/DockWindow.qml
+@@ -943,6 +943,14 @@
+       }
+
+       PopupMenuRow {
++        visible: menu.hasEntry && !!window.dock.shell && !!window.dock.shell.pluginRegistry && window.dock.shell.pluginRegistry.isEnabled("omarchy.desktop-icons")
++        text: Commons.I18n.t("desktopIcons.pin")
++        onTriggered: {
++          Util.execArgv(["omarchy-desktop-icons-anser", "pin", window.dock.entryFor(menu.item).id])
++        }
++      }
++
++      PopupMenuRow {
+         visible: menu.hasEntry
+         text: menu.item && menu.item.pinned ? Commons.I18n.t("dock.removeFromDock") : Commons.I18n.t("dock.keepInDock")
+         onTriggered: {

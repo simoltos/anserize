@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <regex.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,9 @@ static const struct application apps[] = {
     {"readest", "readest", "com.bilingify.readest.desktop", false, 0, ROLE(PDF) | ROLE(EPUB)},
     {"superwhisper", "superwhisper-bin", NULL, true, 0, 0},
     {"voxtype", "voxtype-bin", NULL, false, 0, 0},
+    {"pi", "pi-coding-agent", "omarchy-agent-pi.desktop", true, 0, 0},
+    {"fantasi", "fantasi", "fantasi.desktop", true, 0, 0},
+    {"flowtunes", "flowtunes", "flowtunes.desktop", true, 0, 0},
     {"qemu", "qemu-desktop", NULL, false, 0, 0},
 };
 
@@ -83,7 +87,7 @@ static const struct setting settings[] = {
     {"desktop.icons.enable", "false", NULL},
     {"desktop.icons.size", "40", "32 40 56"},
     {"desktop.icons.spacing", "8", "4 8 16"},
-    {"desktop.icon_set", "\"original\"", "original papercraft arcade"},
+    {"desktop.icon_set", "\"original\"", "original papercraft arcade anser-classic"},
     {"desktop.branding", "\"omarchy\"", "omarchy anser"},
     {"bar.workspaces.style", "\"numbers\"", "numbers dots"},
     {"bar.system_menu.enable", "false", NULL},
@@ -95,10 +99,16 @@ static const struct setting settings[] = {
     {"dictation.default", "\"superwhisper\"", "superwhisper voxtype"},
     {"agents.exclude", "[]", "grok grokbot"},
     {"agents.login_feedback", "false", NULL},
+    {"aur.enable", "true", NULL},
+    {"agents.panel", "[]", NULL},
+    {"agents.codex.version", "\"latest\"", NULL},
+    {"agents.codex.auto_update", "\"4h\"", NULL},
+    {"agents.codex.minimum_release_age", "\"0s\"", NULL},
+    {"menu.apps.exclude", "[]", NULL},
     {"packages.install", "[]", NULL},
 };
 
-static const char *const agents[] = {"claude", "codex"};
+static const char *const agents[] = {"claude", "codex", "pi"};
 
 #define LENGTH(a) (sizeof (a) / sizeof *(a))
 
@@ -264,6 +274,7 @@ static void validate_value(const char *file, int line, const char *name,
                            json_object *value, json_object *original)
 {
     enum json_type type = json_object_get_type(original);
+    if (!strcmp(name, "agents.codex.auto_update") && json_object_is_type(value, json_type_boolean)) return;
     if (!json_object_is_type(value, type))
         fatal("%s:%d: %s requires %s.", file, line, name, json_type_to_name(type));
     for (size_t i = 0; i < LENGTH(settings); i++) {
@@ -278,6 +289,26 @@ static void validate_value(const char *file, int line, const char *name,
                 if (!match_word(setting->choices, json_object_get_string(json_object_array_get_idx(value, j))))
                     fatal("%s:%d: Use values from [%s] for %s.", file, line, setting->choices, name);
     }
+    if (!strcmp(name, "agents.codex.version")) {
+        const char *v = json_object_get_string(value);
+        if (strcmp(v, "latest")) {
+            regex_t release;
+            const char *pattern = "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
+                                  "(-[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?(\\+[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?$";
+            if (regcomp(&release, pattern, REG_EXTENDED | REG_NOSUB))
+                fatal("Cannot compile the Codex release pattern.");
+            bool invalid = strlen(v) > 80 || regexec(&release, v, 0, NULL, 0) != 0;
+            regfree(&release);
+            if (invalid)
+                fatal("%s:%d: Use latest or an exact Codex release such as 0.172.0.", file, line);
+        }
+    }
+    if (!strcmp(name, "agents.codex.auto_update") || !strcmp(name, "agents.codex.minimum_release_age")) {
+        const char *v = json_object_get_string(value);
+        size_t digits = strspn(v, "0123456789");
+        if (!digits || digits > 8 || strlen(v + digits) != 1 || !strchr("smhdw", v[digits]))
+            fatal("%s:%d: Use a duration such as 4h or 3d for %s.", file, line, name);
+    }
     if (type == json_type_int && (json_object_get_int64(value) < 1 || json_object_get_int64(value) > INT_MAX))
         fatal("%s:%d: %s needs a positive integer.", file, line, name);
     if (type == json_type_array) {
@@ -288,7 +319,8 @@ static void validate_value(const char *file, int line, const char *name,
                 fatal("%s:%d: Repeated value %s in %s.", file, line, item, name);
             add_name(seen, item);
             if ((!strcmp(name, "packages.install") && !package_name(item)) ||
-                (!strcmp(name, "dock.pins") && !desktop_id(item)))
+                ((!strcmp(name, "dock.pins") || !strcmp(name, "menu.apps.exclude")) && !desktop_id(item)) ||
+                (!strcmp(name, "agents.panel") && !package_name(item)))
                 fatal("%s:%d: Invalid name %s in %s.", file, line, item, name);
         }
         json_object_put(seen);
@@ -345,7 +377,10 @@ bool personal_option(const char *key)
     for (size_t i = 0; i < LENGTH(exact); i++)
         if (!strcmp(key, exact[i]))
             return true;
-    return addon_profile(key) ||
+    if (!strncmp(key, "apps.", 5) && ends_with(key, ".default")) return true;
+    return !strcmp(key, "agents.panel") || !strcmp(key, "menu.apps.exclude") ||
+           !strcmp(key, "agents.codex.version") || !strcmp(key, "agents.codex.auto_update") ||
+           !strcmp(key, "agents.codex.minimum_release_age") || addon_profile(key) ||
            (!strncmp(key, "agents.", 7) && (ends_with(key, ".default") || ends_with(key, ".install")));
 }
 
@@ -411,6 +446,27 @@ json_object *user_plan(json_object *options, const char *source)
         if (!strcmp(icon_options[i], "enable") || get(options, name))
             assign(plan, "desktop_icons", icon_options[i], get(all, name));
     }
+    for (size_t i = 0; i < LENGTH(apps); i++) {
+        const struct application *app = &apps[i];
+        const char *key = app_key(app, "default");
+        json_object *values = get(get(options, key), "value");
+        if (!values) continue;
+        for (size_t j = 0; j < json_object_array_length(values); j++) {
+            const char *name = json_object_get_string(json_object_array_get_idx(values, j));
+            size_t r = 0;
+            while (r < ROLE_COUNT && strcmp(name, roles[r])) r++;
+            if (r == ROLE_COUNT || !(app->supported_roles & ROLE(r)) || get(get(plan, "roles"), name))
+                fatal("%s:%d: Invalid or duplicate application role %s.", source, assigned_line(options, key), name);
+            assign_string(plan, "roles", name, app->desktop);
+        }
+    }
+    assign(plan, "menu", "exclude", get(all, "menu.apps.exclude"));
+    if (get(options, "agents.panel")) assign(plan, "agents", "panel", get(all, "agents.panel"));
+    const char *const fields[] = {"version", "auto_update", "minimum_release_age"};
+    for (size_t i = 0; i < LENGTH(fields); i++) {
+        const char *key = strf("agents.codex.%s", fields[i]);
+        if (get(options, key)) assign(plan, "codex_policy", fields[i], get(all, key));
+    }
     agent_plan(plan, all, options, source);
     json_object_put(all);
     json_object_put(base);
@@ -441,9 +497,6 @@ json_object *make_plan(json_object *overrides, const char *source)
     if (app_enabled(all, "folio") && app_enabled(all, "nautilus"))
         fatal("%s: Folio and Nautilus share a file manager service. Turn off one of these applications.", source);
 
-    const char *original[ROLE_COUNT] = {0};
-    const char *owners[ROLE_COUNT] = {0};
-    int claims[ROLE_COUNT] = {0};
     json_object *plan = json_object_new_object();
     json_object_object_foreach(overrides, profile_key, entry) {
         const char *profile_name = addon_profile(profile_key);
@@ -460,16 +513,13 @@ json_object *make_plan(json_object *overrides, const char *source)
     json_object *launchers = json_object_new_array();
     json_object *hosts = json_object_new_array();
 
-    original[MAILTO] = "HEY.desktop";
-    if (json_object_get_boolean(get(all, "webapps.hey.enable")))
-        owners[MAILTO] = original[MAILTO];
     for (size_t i = 0; i < LENGTH(apps); i++) {
         const struct application *app = &apps[i];
         bool enabled = app_enabled(all, app->name);
-        const char *key = app_key(app, "default");
-        json_object *values = get(all, key);
-        int line = assigned_line(overrides, key);
         const char *enabled_key = app_key(app, "enable");
+        /* These apps joined the distribution in 4.6. An omitted setting follows the installed release. */
+        if ((!strcmp(app->name, "pi") || !strcmp(app->name, "fantasi") || !strcmp(app->name, "flowtunes")) && !assigned_line(overrides, enabled_key))
+            continue;
         assign(plan, "package_apps", app->package, get(all, enabled_key));
         if (enabled && (!app->present || assigned_line(overrides, enabled_key)))
             add_name(install, app->package);
@@ -477,34 +527,6 @@ json_object *make_plan(json_object *overrides, const char *source)
             add_name(remove, app->package);
             add_name(launchers, app->desktop);
         }
-        for (size_t j = 0; j < ROLE_COUNT; j++)
-            if (app->original_roles & ROLE(j)) {
-                original[j] = app->desktop;
-                if (!line && enabled && !claims[j])
-                    owners[j] = app->desktop;
-            }
-        if (line) {
-            if (!enabled && json_object_array_length(values))
-                fatal("%s:%d: %s assigns roles to a disabled application.", source, line, key);
-            for (size_t j = 0; j < json_object_array_length(values); j++) {
-                const char *name = json_object_get_string(json_object_array_get_idx(values, j));
-                size_t role = 0;
-                while (role < ROLE_COUNT && strcmp(name, roles[role]))
-                    role++;
-                if (role == ROLE_COUNT || !(app->supported_roles & ROLE(role)))
-                    fatal("%s:%d: %s cannot assign the role %s.", source, line, key, name);
-                if (claims[role])
-                    fatal("%s:%d: The role %s is also assigned on line %d.", source, line, name, claims[role]);
-                owners[role] = app->desktop;
-                claims[role] = line;
-            }
-        }
-    }
-    for (size_t i = 0; i < ROLE_COUNT; i++) {
-        if ((!owners[i] && !original[i]) || (owners[i] && original[i] && !strcmp(owners[i], original[i])))
-            continue;
-        json_object_object_add(section(plan, "roles"), roles[i],
-                               owners[i] ? json_object_new_string(owners[i]) : NULL);
     }
 
     for (size_t i = 0; i < LENGTH(webapps); i++) {
@@ -515,17 +537,10 @@ json_object *make_plan(json_object *overrides, const char *source)
         }
     }
     if (app_enabled(all, "folio")) {
-        json_object *pin = section(section(section(plan, "packages"), "rc"), "folio");
-        put_string(pin, "version", "0.7.5-2");
-        put_string(pin, "url", "https://pkgs.omarchy.org/rc/x86_64/folio-0.7.5-2-x86_64.pkg.tar.zst");
-        put_string(pin, "sha256", "e8d00f712c0310fec15022f43d398ff99bb86b113178814e8c60c8d190b80496");
-        put_string(pin, "mtree_sha256", "74c51ff4b20b5f53b85a96aa8f582c90f0e8dba75487c70873ce66aa8e81b0fe");
         add_name(install, "poppler");
         add_name(install, "gvfs-smb");
         add_name(install, "gvfs-nfs");
     }
-    if (owners[FILE_MANAGER] && !strcmp(owners[FILE_MANAGER], "folio.desktop"))
-        assign_string(plan, "files", "manager", "folio.desktop");
     if (app_enabled(all, "readest"))
         assign_string(plan, "files", "reader", "com.bilingify.readest.desktop");
     if (has_string(remove, "nautilus"))
@@ -553,8 +568,7 @@ json_object *make_plan(json_object *overrides, const char *source)
         assign_bool(plan, "browser", "enabled");
         copy_change(plan, all, base, "apps.firefox.addons", "browser", "addons");
         copy_change(plan, all, base, "apps.firefox.exclude_schemes", "browser", "exclude_schemes");
-        if (owners[BROWSER] && !strcmp(owners[BROWSER], "firefox.desktop"))
-            put_string(section(section(plan, "browser"), "firefox_sites"), "ChatGPT", "https://chatgpt.com");
+        put_string(section(section(plan, "browser"), "firefox_sites"), "ChatGPT", "https://chatgpt.com");
     }
 
     json_object *extras = get(all, "packages.install");
@@ -572,6 +586,16 @@ json_object *make_plan(json_object *overrides, const char *source)
     // Forward only explicit preferences. Omission releases settings in existing user homes.
     if (json_object_get_boolean(get(all, "desktop.icons.provider")))
         assign_bool(plan, "desktop_icons", "enable");
+    assign(plan, "aur", "enable", get(all, "aur.enable"));
+    if (!json_object_get_boolean(get(all, "aur.enable"))) {
+        const char *const helpers[] = {"yay", "yay-bin", "yay-git", "paru", "paru-bin", "paru-git"};
+        for (size_t i = 0; i < LENGTH(helpers); i++) {
+            if (has_string(extras, helpers[i]))
+                fatal("%s: %s conflicts with aur.enable = false.", source, helpers[i]);
+            add_name(remove, helpers[i]);
+            assign(plan, "package_apps", helpers[i], get(all, "aur.enable"));
+        }
+    }
     copy_change(plan, all, base, "apps.voxtype.choose_model", "dictation", "choose_model");
     copy_change(plan, all, base, "agents.exclude", "agents", "exclude");
     copy_change(plan, all, base, "agents.login_feedback", "agents", "login_feedback");

@@ -125,8 +125,12 @@ def _reconcile(enabled, apply):
     if patch:
         inventory = subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True)
         version = json.loads(inventory).get("omarchy", "")
-        if not re.fullmatch(r"(?:[0-9]+:)?4\.5\.0-[0-9.]+", version):
-            raise ValueError(f"Omarchy {version} does not provide desktop icons and has no supported Anser backport.")
+        if re.fullmatch(r"(?:[0-9]+:)?4\.6\.0-[0-9.]+", version):
+            additions = [chunk for chunk in re.split(r"(?m)(?=^diff --git )", patch)
+                         if chunk.startswith("diff --git ") and "\nnew file mode " in chunk]
+            patch = "".join(additions) + ASSET.with_name("desktop-icons-4.6.patch").read_text()
+        elif not re.fullmatch(r"(?:[0-9]+:)?4\.5\.0-[0-9.]+", version):
+            raise ValueError(f"No desktop icons provider is available for Omarchy {version}.")
         if (ROOT / MANIFEST).exists():
             raise ValueError("A separate desktop icons preview is installed. Remove that preview before enabling the Anser backport.")
     if not patch and not history:

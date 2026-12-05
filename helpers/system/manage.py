@@ -399,6 +399,38 @@ def apply_system_rules(policy):
         changed |= write(path, content)
     if policy.get("agents", {}).get("login_feedback"):
         changed |= set_login_feedback(write)
+    if not policy.get("aur", {}).get("enable", True):
+        for command in ("omarchy-update-aur-pkgs", "omarchy-pkg-aur-accessible",
+                        "omarchy-pkg-aur-add", "omarchy-pkg-aur-install"):
+            path = Path("/usr/bin") / command
+            if path.is_file():
+                text = path.read_text()
+                guard = ("exit 0" if command == "omarchy-update-aur-pkgs" else
+                         'echo "AUR disabled by the Anser system profile." >&2; exit 1')
+                header = re.match(r"\A#![^\n]*\n(?:#[^\n]*\n|\n)*", text)
+                if not header:
+                    raise ValueError(f"Unknown AUR entry point {path}")
+                if guard not in text:
+                    changed |= write(path, text[:header.end()] + guard + "\n" + text[header.end():])
+        menu = UPSTREAM / "default/omarchy/omarchy-menu.jsonc"
+        content = menu.read_text()
+        installer = Path("/usr/bin/omarchy-install-browser").read_text()
+        blocked = {name for name, body in re.findall(r"(?ms)^([a-z-]+)\)\n(.*?)^\s*;;", installer)
+                   if "omarchy-pkg-aur-add " in body}
+        lines = []
+        for line in content.splitlines(keepends=True):
+            entry = re.match(r'^\s*"([^"]+)":', line)
+            if entry:
+                key = entry[1]
+                if key == "install.aur" or "omarchy-install-editor-emacs" in line:
+                    continue
+                if key.startswith(("install.browser.", "setup.default.browser.")) and key.split(".")[-1] in blocked:
+                    continue
+            lines.append(line)
+        changed |= write(menu, "".join(lines))
+        removal = Path("/usr/bin/omarchy-pkg-remove")
+        if removal.is_file():
+            changed |= write(removal, removal.read_text().replace("yay -Q", "pacman -Q"))
     changed |= web_bindings(policy)
     provision = Path("/usr/bin/omarchy-provision-user")
     text = provision.read_text()
@@ -480,6 +512,7 @@ def install_policy(profile, source):
     if not (
         removed
         or hosts
+        or not profile.get("aur", {}).get("enable", True)
         or browser
         or agents
         or branding
@@ -500,6 +533,7 @@ def install_policy(profile, source):
         "branding": branding,
         "defaults": defaults,
         "roles": roles,
+        "aur": profile.get("aur", {}),
     }
     if "desktop_icons" in profile:
         policy["desktop_icons"] = profile["desktop_icons"]

@@ -4,8 +4,8 @@ Anser reads one profile for the system and one for each participating desktop ac
 
 | Scope | Active file | Apply command |
 | --- | --- | --- |
-| System | `/etc/anser/root.profile.asr` | `sudo anser apply --system` |
-| User | `~/.config/anser/user.profile.asr` | `anser apply --user` |
+| System | `/etc/anser/profile.asr` | `sudo anser apply --system` |
+| User | `~/.config/anser/profile.asr` | `anser apply --user` |
 
 For example, put the package selection in the system profile.
 
@@ -51,7 +51,7 @@ An account without a personal profile starts with Omarchy's defaults. Removing a
 
 Anser resolves dependencies through libalpm. Only explicit requests enter the profile. Removing a list entry retains a package that was already installed when Anser adopted it. Anser requests removal of packages it installed when the profile releases them. The transaction must satisfy the dependencies of the remaining packages.
 
-`apps.NAME.enable` controls the presence of a known application. `apps.qemu.enable` selects `qemu-desktop`. `apps.voxtype.enable` selects `voxtype-bin`. Model selection is a separate setting. Anser checks the configured archive, signature, version, and installed manifest for the pinned Folio file manager.
+`apps.NAME.enable` controls the presence of a known application. `apps.qemu.enable` selects `qemu-desktop`. `apps.voxtype.enable` selects `voxtype-bin`. Model selection is a separate setting. Folio follows the same repository and signature policy as other applications.
 
 `apps.NAME.default` takes the complete list of roles for that application. A dash in the table means the application has no role setting.
 
@@ -75,12 +75,11 @@ Anser resolves dependencies through libalpm. Only explicit requests enter the pr
 
 The `browser` role handles HTTP links, HTTPS links, and HTML files. The `terminal` and `editor` roles set the applications Omarchy starts for those tasks. The `file_manager` role opens directories. The `pdf`, `epub`, and `markdown` roles set the default applications for those file types.
 
-Assign a role to one enabled application. An explicit assignment takes priority over an inherited role. An empty list releases all roles for that application. Disabling an application releases its inherited roles. Folio and Nautilus use the same file manager service. To enable Folio, set `apps.nautilus.enable = false;` in the same profile.
+Assign a role to one application in the personal profile. An explicit assignment takes priority over an inherited role. An empty list releases all roles for that application. Disabling an application releases its inherited roles. Folio and Nautilus use the same file manager service. To enable Folio, set `apps.nautilus.enable = false;` in the same profile.
 
-For example, these assignments select Firefox for web links and PDF files.
+Enable Firefox in the system profile. Set its roles in the personal profile.
 
 ```text
-apps.firefox.enable = true;
 apps.firefox.default = ["browser", "pdf"];
 ```
 
@@ -159,7 +158,7 @@ With the `"dots"` style, each monitor shows its occupied workspaces and its acti
 
 The System menu button opens the same menu as **Super + Escape**. Use that menu to select shutdown, restart, or another system action.
 
-Set `desktop.icon_set = "original";` to use the icons supplied by the apps. On 4.5, these icons are already in use. On 4.6, removing a selection previously applied by Anser restores Papercraft.
+Set `desktop.icon_set = "anser-classic";` to use the colored Omarchy 4.5 artwork on 4.6. Set `desktop.icon_set = "original";` to use the icons supplied by the apps. On 4.5, these icons are already in use. On 4.6, removing a selection previously applied by Anser restores Papercraft.
 
 For agent settings, use `claude` or `codex` for `NAME`. Select one default agent at most. You can install both agents. This personal profile selects and installs Codex.
 
@@ -171,3 +170,12 @@ agents.codex {
 ```
 
 Anser uses an existing executable first. Otherwise, it uses an available local release or asks mise to install the tool for the account. Mise can require network access. Removing the install preference keeps the installed tool. Removing the default preference clears Anser’s selection.
+
+
+## Package sources and personal launchers
+
+The system setting `aur.enable` defaults to the Omarchy policy. Set it to `false` to disable the AUR helpers, menu entry, and yay. The package rules still apply to installed software. Use `apps.fantasi.enable`, `apps.flowtunes.enable`, and `apps.pi.enable` to select those packages explicitly.
+
+In the personal profile, `agents.panel = ["codex"];` selects the complete list of agents for the panel. Omit the list to use the Omarchy panel. `menu.apps.exclude` takes desktop entry IDs without the suffix. It controls launcher visibility.
+
+Set `agents.codex.version` to `"latest"` or a specific release. Set `agents.codex.auto_update` to a boolean or an interval such as `"4h"`. Set `agents.codex.minimum_release_age` to a duration such as `"3d"`. Omitted options inherit the distribution settings.

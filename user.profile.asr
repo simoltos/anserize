@@ -1,4 +1,8 @@
 apps {
+  ghostty.default = ["terminal"];
+  firefox.default = ["browser", "pdf"];
+  neovim.default = ["editor", "markdown"];
+  folio.default = ["file_manager"];
   ghostty.font_size_pt = 12;
   firefox.addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
   neovim.cmdline = "bottom";
@@ -6,7 +10,7 @@ apps {
 }
 
 desktop {
-  icon_set = "original";
+  icon_set = "anser-classic";
   icons.enable = true;
   workspace = "dwindle";
   workspaces.dynamic = true;
@@ -24,6 +28,7 @@ bar {
 dock.pins = ["folio", "firefox", "com.mitchellh.ghostty", "omacalc", "omawrite", "X", "YouTube"];
 
 menu {
+  apps.exclude = ["omarchy-browser", "omarchy-terminal"];
   terminals = ["ghostty"];
   browsers = ["firefox"];
   dictation = ["voxtype"];
@@ -31,6 +36,7 @@ menu {
 
 dictation.default = "voxtype";
 
+agents.panel = ["codex"];
 agents.codex {
   default = true;
   install = true;

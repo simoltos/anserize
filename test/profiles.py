@@ -39,6 +39,14 @@ class ProfileTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(self.profile), result.stderr)
 
+    def test_codex_version_is_an_exact_release(self):
+        for version in ("latest", "0.172.0", "0.172.0-alpha.1"):
+            self.profile.write_text(f'agents.codex.version = "{version}";')
+            self.assertEqual(self.execute("check", "--user", self.profile).returncode, 0)
+        for version in ("0", "0.172", "0.172.x", "0.172.0-"):
+            self.profile.write_text(f'agents.codex.version = "{version}";')
+            self.assertNotEqual(self.execute("check", "--user", self.profile).returncode, 0)
+
     def test_scopes_and_migration(self):
         self.profile.write_text(
             'apps { ghostty { enable = true; font_size_pt = 14; } }\n'

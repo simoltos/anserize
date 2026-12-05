@@ -196,20 +196,18 @@ class PackageRecovery(unittest.TestCase):
         self.call("anser", "apply", "--system")
         self.assertIn("lab-lib", self.inventory())
 
-    def test_application_drift_and_pinned_package_identity(self):
+    def test_application_drift_and_repository_folio(self):
         self.call("pacman", "-R", "--noconfirm", "foot")
         self.call("anser", "apply", "--system")
         self.assertIn("foot", self.inventory())
         vendor = next(Path("/var/lib/pacman/local").glob("folio-*/mtree"))
         record = self.database / "local" / vendor.parent.name
         shutil.copytree(vendor.parent, record)
-        expected = hashlib.sha256(vendor.read_bytes()).hexdigest()
         self.profile.write_text("apps.folio.enable = true;\napps.nautilus.enable = false;\n")
         self.install("lab-panel")
         self.publish("v3")
         self.install("lab-new")
-        self.assertEqual(self.call("anser", "_packages", "manifest", "folio").stdout.strip(), expected)
-        self.assertEqual(self.inventory()["folio"], "0.7.5-2")
+        self.assertEqual(self.inventory()["folio"], "99-1")
 
     def test_personal_profile_lifecycle(self):
         home = self.root / "home/tester"
