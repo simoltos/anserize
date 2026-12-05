@@ -20,8 +20,8 @@
 #define ORIGINS STATE "/package-origins.json"
 #define PROFILE_PENDING STATE "/profile-pending"
 
-static const char usage[] = "Usage: anser {diff|apply|check} [--system|--user] [FILE.asr]\n"
-                            "       anser {diff|apply|check} --system SYSTEM.asr --user USER.asr\n"
+static const char usage[] = "Usage: anser {diff|apply|check|update} [--system|--user] [FILE.asr]\n"
+                            "       anser {diff|apply|check|update} --system SYSTEM.asr --user USER.asr\n"
                             "       anser install PACKAGE\n"
                             "       anser retry\n"
                             "       anser defaults\n";
@@ -235,15 +235,21 @@ static int personal_profile(const char *action, const char *path)
             removed = true;
             const char *marker = strf("%s/.local/state/anser/profile-applied", account->pw_dir);
             if (!regular(marker, NULL)) {
+                if (!strcmp(action, "update")) {
+                    dispatch(USER_HANDLER, "update", NULL);
+                    return 0;
+                }
                 if (!strcmp(action, "diff"))
                     puts("No personal profile to apply.");
+                else if (!strcmp(action, "_user-plan")) puts("null");
                 return 0;
             }
         }
     }
     json_object *options = removed ? parse_asr(path, "") : read_asr(path);
-    if (implicit && !removed && !access(LEGACY_PROFILE, R_OK) && !access(PROFILE, R_OK) &&
-        !access(LEGACY_PROFILE ".previous", R_OK) && !strcmp(system_profile(), LEGACY_PROFILE)) {
+    if (implicit && !removed && !access(LEGACY_PROFILE, R_OK) &&
+        (!regular(PROFILE, NULL) || (!access(PROFILE, R_OK) && !access(LEGACY_PROFILE ".previous", R_OK))) &&
+        !strcmp(system_profile(), LEGACY_PROFILE)) {
         json_object *parts = split_profile(LEGACY_PROFILE, read_file(LEGACY_PROFILE));
         json_object *former = parse_asr(LEGACY_PROFILE, string_at(parts, "user"));
         json_object_object_foreach(former, key, value) {
@@ -255,7 +261,9 @@ static int personal_profile(const char *action, const char *path)
     }
     json_object *plan = user_plan(options, path);
     json_object_object_add(plan, "profile_removed", json_object_new_boolean(removed));
-    if (check)
+    if (!strcmp(action, "_user-plan"))
+        puts(json_object_to_json_string_ext(plan, JSON_C_TO_STRING_PLAIN));
+    else if (check)
         puts("The user profile is valid.");
     else
         dispatch(USER_HANDLER, action, plan);
@@ -267,6 +275,13 @@ static int personal_profile(const char *action, const char *path)
 int main(int argc, char **argv)
 {
     atexit(free_strings);
+    if (argc >= 2 && !strcmp(argv[1], "update")) {
+        argv[1] = "/usr/lib/anser/update.py";
+        execv(argv[1], argv + 1);
+        system_error("Cannot start", argv[1]);
+    }
+    if (argc == 2 && !strcmp(argv[1], "_user-plan"))
+        return personal_profile("_user-plan", NULL);
     if (argc >= 2 && !strcmp(argv[1], "_packages"))
         return package_command(argc - 2, argv + 2);
     if (argc == 3 && !strcmp(argv[1], "_split")) {
@@ -292,7 +307,8 @@ int main(int argc, char **argv)
     const char *action = argv[1];
     bool retry = !strcmp(action, "retry") && argc == 2;
     if (retry && geteuid()) fatal("Run anser retry as root.");
-    bool apply = retry || !strcmp(action, "apply");
+    bool update = !strcmp(action, "_update");
+    bool apply = retry || update || !strcmp(action, "apply");
     bool check = !strcmp(action, "check");
     if (!apply && !check && strcmp(action, "diff"))
         fatal("%s", usage);
@@ -322,24 +338,27 @@ int main(int argc, char **argv)
         json_object_put(opts);
         json_object_object_add(user_request, "profile_removed", json_object_new_boolean(false));
     }
+    if (update && geteuid() && personal)
+        return personal_profile("update", personal);
+    if (update && geteuid() && !system) user = true;
     if (apply && geteuid() && !user && !system) {
         fputs("WARNING: system configuration requires root privileges. Applying the user profile.\n", stderr);
         user = true;
     }
     if (user)
-        return personal_profile(action, supplied);
+        return personal_profile(update ? "update" : action, supplied);
     const char *path = supplied ? supplied : system_profile();
     int lock = -1;
     if (!check) {
         if (access("/usr/share/omarchy/version", R_OK) != 0 || access(HANDLER, X_OK) != 0)
             fatal("Install the Anser runtime on Omarchy before using %s.", action);
         if (apply && geteuid() != 0)
-            fatal("Run anser apply as root.");
+            fatal("The system operation requires root privileges.");
         lock = lock_state(apply);
     }
     int result = 0;
     json_object *pending = check ? NULL : state_object(PENDING);
-    if (apply && !supplied) {
+    if (apply && !update && !supplied) {
         result = replay_packages(pending);
         json_object_put(pending);
         pending = state_object(PENDING);
@@ -369,22 +388,26 @@ int main(int argc, char **argv)
                                json_object_get(explicit ? explicit : get(stock, "packages.install")));
         json_object_put(stock);
         json_object_object_add(request, "pending_packages", json_object_get(pending));
-        if (apply && !supplied && !regular(PROFILE_PENDING, NULL))
+        if (apply && !update && !supplied && !regular(PROFILE_PENDING, NULL))
             write_atomic(PROFILE_PENDING, "apply\n");
-        dispatch(HANDLER, apply ? "apply" : "diff", request);
+        if (update) {
+            json_object_object_add(request, "user_profile", json_object_get(user_request));
+            json_object_object_add(request, "include_users", json_object_new_boolean(!system || personal));
+        }
+        dispatch(HANDLER, update ? "update" : apply ? "apply" : "diff", request);
         if (apply && (!old || strcmp(old, contents))) {
             write_atomic(APPLIED, contents);
             sync_dir(STATE);
         }
-        if (apply && !supplied)
+        if (apply && !update && !supplied)
             clear_record(PROFILE_PENDING);
         if (apply && !result) puts("System profile applied.");
         json_object_put(request);
         json_object_put(previous);
         close(lock);
-        if (user_request)
+        if (!update && user_request)
             dispatch(HANDLER, apply ? "apply-selected-users" : "diff-selected-users", user_request);
-        else if (!system && !supplied && !retry)
+        else if (!update && !system && !supplied && !retry)
             dispatch(HANDLER, apply ? "apply-users" : "diff-users", NULL);
     }
     json_object_put(options);

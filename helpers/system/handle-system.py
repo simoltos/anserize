@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 import manage
+import update
 
 STATE = Path("/var/lib/anser")
 HELPERS = Path("/usr/lib/anser")
@@ -123,6 +124,7 @@ def main():
     for name, preexisting in previous_owners.items():
         if not preexisting and name not in retained and name not in wanted and not plan["package_apps"].get(name):
             removed.add(name)
+    packages["forbidden"] = sorted(name for name, enabled in plan["package_apps"].items() if not enabled)
     packages["install"] = sorted(wanted)
     packages["remove"] = sorted(removed)
     for name in plan.get("applications", {}).get("remove", []):
@@ -137,6 +139,13 @@ def main():
         manage.desktop_icons_backport.ensure(plan.get("desktop_icons", {}).get("enable", False), apply=False)
         for path, _ in manage.panel_changes(UPSTREAM, plan.get("agents", {}).get("hide_in_panel", [])):
             print(f"Update agent panel in {path}", flush=True)
+        return
+    if action == "update":
+        if os.geteuid(): raise ValueError("System updates require root privileges.")
+        manage.write(origins, json.dumps(previous_owners, sort_keys=True) + "\n")
+        update.system_update(request, packages)
+        manage.write(origins, json.dumps({name: previous_owners[name] for name in retained if name in previous_owners},
+                                        sort_keys=True) + "\n")
         return
     if action != "apply" or os.geteuid() != 0:
         raise ValueError("Expected a validated system apply from anser.")

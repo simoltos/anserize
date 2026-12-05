@@ -271,8 +271,9 @@ def set_branding(upstream, local, write):
             if os.path.ismount("/boot"):
                 pending.touch()
             changed |= write(splash, qml)
-        if pending.exists() and os.path.ismount("/boot"):
-            subprocess.run(["mkinitcpio", "-P"], check=True)
+        if pending.exists() and os.path.ismount("/boot") and not Path("/var/lib/pacman/db.lck").exists():
+            command = ["/usr/bin/limine-mkinitcpio"] if Path("/boot/limine.conf").exists() else ["mkinitcpio", "-P"]
+            subprocess.run(command, check=True)
             pending.unlink()
 
     shell = Path("/usr/bin/omarchy-launch-shell")

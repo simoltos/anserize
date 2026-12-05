@@ -27,7 +27,8 @@ class InstallationTest(unittest.TestCase):
 
         self.assertNotEqual(make("update").returncode, 0)
         self.assertIn("Anser installed.", make("install", check=True).stdout)
-        profile = destination / "etc/anser/root.profile.asr"
+        self.assertEqual((destination / "etc/sudoers.d/50-anser-update").stat().st_mode & 0o777, 0o440)
+        profile = destination / "etc/anser/profile.asr"
         self.assertFalse(profile.exists())
         profile.write_text("# local profile\n")
         before = stamps()

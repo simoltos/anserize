@@ -2,6 +2,7 @@
 """Apply preferences with the permissions of the account that owns them."""
 
 from contextlib import redirect_stdout
+import hashlib
 import fcntl
 import io
 import json
@@ -215,11 +216,50 @@ def apply_preferences(plan, home, apply):
         print("Firefox preferences are ready to apply when Firefox is available.", flush=True)
 
 
+def update_tools(plan, home):
+    state = home / ".local/state/anser"
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state / "user-profile.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        policy = (plan or {}).get("codex_policy", {})
+        if plan is not None:
+            personal_policy.mise_policy(home, policy, True, manage.write)
+        # Omarchy explicitly resets the cooldown. Use mise directly when the
+        # account declares a policy so the configured cooldown takes effect.
+        command = ["/usr/bin/mise", "up", "--global"] if policy else ["/usr/bin/omarchy-update-mise"]
+        subprocess.run(command, cwd=home, check=True)
+
+
+def local_preferences(home):
+    # Read the account's data as its owner. Store only digests in the system
+    # journal. An IP-detected location is never queried during an update.
+    values = {}
+    weather = home / ".local/state/omarchy/settings/weather.json"
+    if weather.is_file():
+        value = json.dumps(json.loads(weather.read_text()), sort_keys=True).encode()
+        values["weather location"] = {"digest": hashlib.sha256(value).hexdigest()}
+    for name in ("input.lua", "input.conf"):
+        path = home / ".config/hypr" / name
+        stock = manage.UPSTREAM / "config/hypr" / name
+        if path.is_file():
+            content = path.read_bytes()
+            values[name] = {"digest": hashlib.sha256(content).hexdigest(),
+                            "stock": stock.is_file() and stock.read_bytes() == content}
+    return values
+
+
 def main():
     if os.geteuid() == 0:
         raise ValueError("Run the user profile command as its owner.")
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     action = sys.argv[1]
+    if action == "_local-settings":
+        print(json.dumps(local_preferences(home)))
+        return
+    if action == "_webapp-probe":
+        from webapp_probe import verify
+        verify()
+        return
     if action == "seed":
         path = home / ".config/anser/user.profile.asr"
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -238,7 +278,9 @@ def main():
                 os.close(directory)
         return
     plan = json.load(sys.stdin)
-    if action == "diff":
+    if action == "update":
+        update_tools(plan, home)
+    elif action == "diff":
         output = io.StringIO()
         try:
             with redirect_stdout(output):

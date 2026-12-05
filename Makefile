@@ -7,10 +7,10 @@ LDLIBS += $(shell pkg-config --libs json-c libalpm)
 objects = anser.o profile.o dictionary.o packages.o util.o
 system = helpers/system
 modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py agent_install.py neovim.py branding.py firefox_desktop.py)
-modules += helpers/user/personal_policy.py helpers/user/user_diff.py helpers/user/shell_preferences.py
+modules += helpers/user/personal_policy.py helpers/user/webapp_probe.py helpers/user/user_diff.py helpers/user/shell_preferences.py
 modules += $(system)/desktop_icons.py $(system)/desktop_icons_backport.py $(system)/system_files.py
 scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py install-packages.sh handle-system.py migrate-profiles.py)
-scripts += helpers/user/handle-user.py $(system)/preflight.py
+scripts += helpers/user/handle-user.py $(system)/preflight.py $(system)/update.py $(system)/release_packages.py
 profiles = root.profile.asr user.profile.asr
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 assets += $(system)/desktop-icons-4.5.patch $(system)/desktop-icons-4.6.patch
@@ -38,6 +38,7 @@ test-vm: anser
 
 install-runtime: anser
 	install -CDm755 anser "$(DESTDIR)/usr/bin/anser"
+	install -CDm440 $(system)/sudoers-update "$(DESTDIR)/etc/sudoers.d/50-anser-update"
 	install -d "$(DESTDIR)/usr/lib/anser" "$(DESTDIR)/usr/share/anser/branding"
 	install -Cm644 $(modules) "$(DESTDIR)/usr/lib/anser/"
 	install -Cm755 $(scripts) "$(DESTDIR)/usr/lib/anser/"
@@ -62,10 +63,10 @@ $(xpi_manifest): FORCE
 		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
 		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
 
-$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(shell_widgets) $(units) logo.png logo.txt $(profiles) Makefile
+$(archive): $(system)/sudoers-update $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(shell_widgets) $(units) logo.png logo.txt $(profiles) Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \
 		$(MAKE) -s --no-print-directory install-runtime DESTDIR="$$stage"; \
-		tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$$stage" -cf "$$stage/runtime.tar" usr; \
+		tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$$stage" -cf "$$stage/runtime.tar" usr etc/sudoers.d/50-anser-update; \
 		mv -- "$$stage/runtime.tar" "$@"

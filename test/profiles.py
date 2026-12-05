@@ -39,6 +39,25 @@ class ProfileTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(self.profile), result.stderr)
 
+    def test_local_settings_distinguish_custom_input_and_manual_weather(self):
+        upstream = self.home / "stock"
+        stock = upstream / "config/hypr/input.lua"
+        stock.parent.mkdir(parents=True)
+        stock.write_text("-- example\n")
+        settings = self.home / ".config/hypr/input.lua"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(stock.read_bytes())
+        with patch.object(personal.manage, "UPSTREAM", upstream):
+            self.assertTrue(personal.local_preferences(self.home)["input.lua"]["stock"])
+            settings.write_text('hl.config({ input = { kb_layout = "it" } })\n')
+            before = personal.local_preferences(self.home)
+            self.assertFalse(before["input.lua"]["stock"])
+            weather = self.home / ".local/state/omarchy/settings/weather.json"
+            weather.parent.mkdir(parents=True)
+            weather.write_text('{"name":"Rome"}')
+            self.assertEqual(personal.local_preferences(self.home)["input.lua"], before["input.lua"])
+            self.assertNotIn("Rome", str(personal.local_preferences(self.home)))
+
     def test_codex_version_is_an_exact_release(self):
         for version in ("latest", "0.172.0", "0.172.0-alpha.1"):
             self.profile.write_text(f'agents.codex.version = "{version}";')

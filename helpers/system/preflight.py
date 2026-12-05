@@ -87,6 +87,17 @@ def prepare(root, request):
                 dst = inside(root, src)
                 if src.is_file() and not dst.is_file():
                     copy(src, dst)
+    # Firmware variables belong to the running machine. The trial deploys the
+    # actual EFI binaries to its private ESP. Leave NVRAM registration for the
+    # platform's live boot verification.
+    native = root / "usr/share/libalpm/hooks/80-limine-efi-deploy.hook"
+    override = root / "etc/pacman.d/hooks" / native.name
+    if native.is_file() and not override.exists():
+        hook = native.read_text()
+        if "Exec = /usr/bin/limine-install\n" in hook:
+            override.parent.mkdir(parents=True, exist_ok=True)
+            override.write_text(hook.replace("Exec = /usr/bin/limine-install\n",
+                                             "Exec = /usr/bin/limine-install --no-efi-register\n"))
     for file in request["packages"].get("pinned_files", []):
         for path in (Path(file), Path(file + ".sig")):
             dest = inside(root, path)
@@ -128,7 +139,7 @@ def trial_boot(root):
 def sandbox(root, boot, *, network=False):
     args = ["/usr/bin/bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session",
             "--die-with-parent", "--bind", root, "/", "--proc", "/proc", "--dev", "/dev",
-            "--ro-bind", "/sys", "/sys", "--tmpfs", "/run", "--perms", "1777", "--tmpfs", "/tmp",
+            "--ro-bind", "/sys", "/sys", "--tmpfs", "/run", "--perms", "0755", "--dir", "/run/lock", "--perms", "1777", "--tmpfs", "/tmp",
             "--tmpfs", "/home", "--tmpfs", "/root", "--dir", "/run/anser-trial", "--chdir", "/",
             "--clearenv", "--setenv", "PATH", "/usr/bin:/bin:/usr/share/omarchy/bin",
             "--setenv", "HOME", "/root", "--setenv", "LC_ALL", "C",
@@ -200,6 +211,8 @@ def verify(root, boot, request):
     run(*sandbox(root, boot, network=True), "--", "/usr/bin/anser", "_packages", "fetch", input=data)
     save_archives(root, caches, request["plan"])
     isolated = sandbox(root, boot)
+    if request["packages"].get("update"):
+        isolated.extend(("--setenv", "ANSER_UPDATE_TRANSACTION", "1"))
     probe = [*isolated, "--", "/usr/lib/anser/preflight.py", "loadable"]
     before = request["programs"]
     if before:
@@ -210,6 +223,15 @@ def verify(root, boot, request):
         broken = sorted(set(before) - set(after))
         if broken:
             raise ValueError("The trial broke installed executables: " + ", ".join(broken))
+    update = request["packages"].get("update")
+    if update:
+        with trial_homes(root) as homes:
+            run(*isolated, "--bind", homes, "/home", "--", "/usr/lib/anser/update.py", "_trial",
+                input=json.dumps(update).encode())
+    administrator_checks(isolated)
+
+
+def administrator_checks(isolated):
     # Keep the administrator's probes independent of files changed by the trial.
     checks = Path("/etc/anser/checks.d")
     if checks.exists():
@@ -222,13 +244,33 @@ def verify(root, boot, request):
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise ValueError(f"Expected a root-owned executable check at {check}.")
-            run(*isolated, "--ro-bind", checks, "/run/anser-checks", "--",
-                "/run/anser-checks/" + check.name, stdin=subprocess.DEVNULL, timeout=30)
+            try:
+                run(*isolated, "--ro-bind", checks, "/run/anser-checks", "--",
+                    "/run/anser-checks/" + check.name, stdin=subprocess.DEVNULL, timeout=30)
+            except subprocess.CalledProcessError as error:
+                raise ValueError(f"System check {check.name} rejected the candidate (exit {error.returncode}).") from error
 
 
-def check(request):
-    if Path(request["root"]) != Path("/"):
-        raise ValueError("Live transactions require the installed Omarchy system root.")
+
+@contextmanager
+def trial_homes(root):
+    # Subvolume snapshots are not recursive. Separate homes must never be
+    # bound writable from the running system.
+    if not os.path.ismount("/home"):
+        yield inside(root, Path("/home"))
+        return
+    homes = WORK / "homes"
+    if homes.exists():
+        run("btrfs", "subvolume", "delete", "-R", homes)
+    run("btrfs", "subvolume", "snapshot", "/home", homes)
+    try:
+        yield homes
+    finally:
+        run("btrfs", "subvolume", "delete", "-R", homes)
+
+
+@contextmanager
+def trial_root():
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
     root = WORK / "root"
     with (WORK / "lock").open("a") as lock:
@@ -239,9 +281,16 @@ def check(request):
         run("/usr/bin/btrfs", "subvolume", "snapshot", "/", root, stdout=subprocess.DEVNULL)
         try:
             with trial_boot(root) as boot:
-                verify(root, boot, request)
+                yield root, boot
         finally:
             run("/usr/bin/btrfs", "subvolume", "delete", "-R", root, stdout=subprocess.DEVNULL)
+
+
+def check(request):
+    if Path(request["root"]) != Path("/"):
+        raise ValueError("Live transactions require the installed Omarchy system root.")
+    with trial_root() as (root, boot):
+        verify(root, boot, request)
 
 
 if __name__ == "__main__":

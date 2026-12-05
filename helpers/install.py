@@ -23,6 +23,12 @@ def main(archive, destination):
         stage = Path(work)
         with tarfile.open(archive) as source:
             source.extractall(stage, filter="data")
+        # tarfile's data filter adds owner write permission to regular files.
+        sudoers = stage / "etc/sudoers.d/50-anser-update"
+        sudoers.chmod(0o440)
+        if not destination and Path("/usr/bin/visudo").is_file():
+            subprocess.run(["/usr/bin/visudo", "-cf", sudoers],
+                           stdout=subprocess.DEVNULL, check=True)
         for src in sorted(stage.rglob("*")):
             target = root / src.relative_to(stage)
             if src.is_dir():

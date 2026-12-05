@@ -1,0 +1,4 @@
+# Keep the invoking terminal's sudo timestamp for Omarchy's own sudo checks.
+# This changes only PTY allocation for the two update command forms.
+Cmnd_Alias ANSER_PROFILE_UPDATE = /usr/bin/anser update, /usr/bin/anser update *
+Defaults!ANSER_PROFILE_UPDATE !use_pty

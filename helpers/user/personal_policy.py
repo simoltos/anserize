@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import tomllib
+import uuid
 
 from agent_install import present
 from files import file_defaults, set_entries, user_file
@@ -135,6 +138,40 @@ def roles(home, desired, apply, write):
             write(state, json.dumps(desired)+"\n", 0o600)
 
 
+def toml_option(value):
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{json.dumps(k)} = {toml_option(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_option(v) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def edit_codex_table(contents, value):
+    # Let mise locate the key, including inline and quoted tables. Edit a
+    # private copy so a diff never changes the account's mise state.
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "mise.toml"
+        source.write_text(contents)
+        marker = "anser_" + uuid.uuid4().hex
+        command = (["config", "set", "--file", source, "--type", "string", "tools.codex", marker]
+                   if value is not None else ["unuse", "--no-prune", "--path", source, "codex"])
+        subprocess.run(["/usr/bin/mise", *command], cwd=work, check=True, capture_output=True,
+                       env={"PATH": "/usr/bin:/bin", "HOME": work, "MISE_OFFLINE": "1",
+                            "MISE_TRUSTED_CONFIG_PATHS": work})
+        text = source.read_text()
+    if value is None:
+        if "codex" in tomllib.loads(text).get("tools", {}):
+            raise ValueError("Cannot remove the managed Codex setting.")
+        return text
+    token = json.dumps(marker)
+    if text.count(token) != 1:
+        raise ValueError("Cannot locate the Codex setting in the edited mise configuration.")
+    result = text.replace(token, toml_option(value))
+    if tomllib.loads(result)["tools"]["codex"] != value:
+        raise ValueError("Cannot verify the edited Codex configuration.")
+    return result
+
+
 def mise_policy(home, policy, apply, write):
     path = home / ".config/mise/config.override.toml"
     original = path.read_text() if path.is_file() else ""
@@ -145,9 +182,18 @@ def mise_policy(home, policy, apply, write):
         if not closed or start in rest:
             raise ValueError(f"Invalid managed Codex policy in {path}.")
         base += rest
+    saved = "# Anser previous tools.codex = "
+    lines = base.splitlines(keepends=True)
+    records = [line for line in lines if line.startswith(saved)]
+    if len(records) > 1:
+        raise ValueError(f"Repeated Codex policy record in {path}.")
+    if records:
+        lines.remove(records[0])
+        base = "".join(lines)
+    current = tomllib.loads(base).get("tools", {}).get("codex")
+    previous = json.loads(records[0][len(saved):]) if records else current
     content = base
     if policy:
-        import tomllib
         # A separate override outranks mise use -g. Keep the vendor options
         # (in particular its lazy installation and cooldown).
         options = {}
@@ -161,13 +207,27 @@ def mise_policy(home, policy, apply, write):
                 options.update(vendor)
             elif isinstance(vendor, str):
                 options["version"] = vendor
+        if isinstance(previous, dict):
+            options.update(previous)
+        elif isinstance(previous, str):
+            options["version"] = previous
         options.setdefault("version", "latest")
         options.update(policy)
-        content = base + ("" if not base or base.endswith("\n") else "\n") + start + "[tools.codex]\n"
-        for key, value in options.items():
-            content += f"{json.dumps(key)} = {json.dumps(value)}\n"
-        content += end
-        tomllib.loads(content)
+        need_editor = bool(records) or previous is not None
+        if not need_editor:
+            content = base + ("" if not base or base.endswith("\n") else "\n") + start + "[tools.codex]\n"
+            for key, value in options.items():
+                content += f"{json.dumps(key)} = {toml_option(value)}\n"
+            content += end
+            try:
+                tomllib.loads(content)
+            except tomllib.TOMLDecodeError:
+                # A pre-existing inline tools table cannot be reopened.
+                need_editor = True
+        if need_editor:
+            content = edit_codex_table(base, options).rstrip("\n") + "\n" + saved + json.dumps(previous) + "\n"
+    elif records:
+        content = edit_codex_table(base, previous)
     if content != original:
         print(f"agents.codex: {policy or 'Omarchy defaults'}")
         if apply:

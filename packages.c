@@ -591,7 +591,12 @@ static enum result transact(struct transaction *worker, json_object *packages, b
     }
     for (alpm_list_t *item = alpm_trans_get_add(handle); item; item = item->next) {
         alpm_pkg_t *pkg = item->data;
-        alpm_pkg_t *old = alpm_db_get_pkg(local, alpm_pkg_get_name(pkg));
+        const char *name = alpm_pkg_get_name(pkg);
+        if (contains(get(packages, "forbidden"), name) || contains(removed, name)) {
+            fprintf(stderr, "The transaction would install disabled package %s.\n", name);
+            goto done;
+        }
+        alpm_pkg_t *old = alpm_db_get_pkg(local, name);
         if (old && strcmp(alpm_pkg_get_version(old), alpm_pkg_get_version(pkg)))
             upgrading = true;
         boot |= reboot_package(pkg);
@@ -616,6 +621,10 @@ static enum result transact(struct transaction *worker, json_object *packages, b
             fputs("Cannot create the pre-transaction system snapshot.\n", stderr);
             goto done;
         }
+        if (worker->mode == FETCH && !alpm_trans_get_add(handle)) {
+            result = SUCCESS;
+            goto done;
+        }
         worker->commit_failed = false;
         worker->committing = false;
         worker->live_plan = worker->mode == LIVE ? plan : NULL;
@@ -634,7 +643,12 @@ static enum result transact(struct transaction *worker, json_object *packages, b
         }
         if (boot && worker->mode == LIVE)
             fputs("SYSTEM REBOOT REQUIRED: boot files changed in the package transaction.\n", stderr);
-    } else if (expected) {
+    } else if (worker->mode == LIVE && get(packages, "update")) {
+        plan = transaction_plan(handle);
+        if (!check_candidate(worker, packages, plan, full, false))
+            goto done;
+    } else if (expected && (json_object_object_length(get(expected, "add")) ||
+                            json_object_object_length(get(expected, "remove")))) {
         fputs("The prepared trial transaction is unexpectedly empty.\n", stderr);
         goto done;
     }
@@ -683,6 +697,16 @@ done:
                 system_error("Cannot publish the package catalogs in", worker->active_catalogs);
             sync_dir(alpm_option_get_dbpath(handle));
         }
+    }
+    json_object *update = get(packages, "update");
+    if (worker->mode == LIVE && update && result == SUCCESS) {
+        /* Publish the release checkpoint before clearing the transaction
+           recovery record. An interruption can never select a newer release
+           on retry after the verified packages have been installed. */
+        json_object_object_add(update, "snapshot_taken", json_object_new_boolean(worker->journaled));
+        put_string(update, "phase", "release");
+        write_atomic("/var/lib/anser/update-job.json",
+                     json_object_to_json_string_ext(update, JSON_C_TO_STRING_PLAIN));
     }
     if (worker->journaled && result == SUCCESS) {
         if (unlink(RECOVERY) < 0)
@@ -796,7 +820,7 @@ static enum result refresh_and_align(struct package_config settings, json_object
         system_error("Cannot stage the package database in", work);
     const char *staged = strf("%s/sync", work);
     const char *current = strf("%s/sync", settings.dbpath);
-    if (mkdir(staged, 0755) < 0)
+    if (mkdir(staged, 0755) < 0 || chmod(staged, 0755) < 0)
         system_error("Cannot stage catalogs in", work);
     json_object_object_foreach(settings.sections, name, repo) {
         if (!strcmp(name, "options"))
@@ -864,6 +888,16 @@ int reconcile_packages(json_object *packages, const char *config, bool refresh, 
 int package_command(int argc, char **argv)
 {
     const char *action = argc > 0 ? argv[0] : "";
+    if (!strcmp(action, "upgrade") && argc == 1) {
+        if (geteuid()) fatal("System updates require root privileges.");
+        json_object *packages = parse_json(read_stream(stdin, "system update"));
+        if (!get(packages, "update")) fatal("Missing system update context.");
+        struct package_config config = read_config(CONFIG);
+        enum result result = refresh_and_align(config, packages);
+        json_object_put(packages);
+        json_object_put(config.sections);
+        return result == SUCCESS ? 0 : 1;
+    }
     if ((!strcmp(action, "fetch") || !strcmp(action, "candidate")) && argc == 1) {
         if (geteuid() || access("/run/anser-trial", F_OK))
             fatal("This operation runs in the trial installation.");

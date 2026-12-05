@@ -410,7 +410,7 @@ def apply_system_rules(policy):
                 header = re.match(r"\A#![^\n]*\n(?:#[^\n]*\n|\n)*", text)
                 if not header:
                     raise ValueError(f"Unknown AUR entry point {path}")
-                if guard not in text:
+                if not text[header.end():].startswith(guard + "\n"):
                     changed |= write(path, text[:header.end()] + guard + "\n" + text[header.end():])
         menu = UPSTREAM / "default/omarchy/omarchy-menu.jsonc"
         content = menu.read_text()
@@ -487,7 +487,7 @@ def apply_system_rules(policy):
     return changed
 
 
-def install_policy(profile, source):
+def policy_for(profile):
     removed = profile.get("applications", {}).get("remove", [])
     hosts = profile.get("bindings", {}).get("exclude_web_hosts", [])
     browser = profile.get("browser", {})
@@ -539,8 +539,15 @@ def install_policy(profile, source):
         policy["desktop_icons"] = profile["desktop_icons"]
     if "dock" in profile:
         policy["pins"] = profile["dock"]["pins"]
+    return policy
+
+
+def install_policy(profile, source):
+    policy = policy_for(profile)
+    if not policy:
+        return False
     changed = False
-    if branding.get("desktop"):
+    if policy["branding"].get("desktop"):
         for name in ("logo.txt", "logo.png"):
             changed |= write(DATA / "branding" / name, (ASSETS / "branding" / name).read_bytes())
     changed |= write(RULES, json.dumps(policy, indent=2, sort_keys=True) + "\n")
@@ -565,6 +572,10 @@ if __name__ == "__main__":
             sys.exit(0)
         rules = json.loads(RULES.read_text())
         if sys.argv[1:] == ["system"]:
+            pending = DATA / "update-job.json"
+            if os.environ.get("ANSER_UPDATE_TRANSACTION") == "1" and pending.exists():
+                job = json.loads(pending.read_text())
+                rules = policy_for(job["system"]) or rules
             system_rules(rules, refreshed=True)
             if desktop_icons.GENERATION.is_file():
                 for account in desktop_users():
