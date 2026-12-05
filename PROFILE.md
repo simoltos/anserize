@@ -178,4 +178,4 @@ The system setting `aur.enable` defaults to the Omarchy policy. Set it to `false
 
 In the personal profile, `agents.panel = ["codex"];` selects the complete list of agents for the panel. Omit the list to use the Omarchy panel. `menu.apps.exclude` takes desktop entry IDs without the suffix. It controls launcher visibility.
 
-Set `agents.codex.version` to `"latest"` or a specific release. Set `agents.codex.auto_update` to a boolean or an interval such as `"4h"`. Set `agents.codex.minimum_release_age` to a duration such as `"3d"`. Omitted options inherit the distribution settings.
+Set `agents.codex.version` to `"latest"` or a specific release. Set `agents.codex.auto_update` to a boolean or an interval such as `"4h"`. Set `agents.codex.minimum_release_age` to a duration such as `"3d"`. Omitted options inherit the distribution settings. The update interval controls checks when Codex starts. An explicit `anser update` checks versions within the selected range. Select an exact version to keep that release.

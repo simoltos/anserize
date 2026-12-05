@@ -39,3 +39,16 @@ The package tests generate a signing key and two local mirrors in the guest. The
 A second test uses the guest's real system database and desktop. It checks system-only apply, independent preferences for two accounts, Hyprland reload, scroll direction and workspace switching. Finally, it reboots through UEFI and checks the new boot ID, profile and package inventory over SSH.
 
 The executable restrictions belong to the isolated test. The installed system keeps its distribution tools. The rehearsal verifies a candidate before a separate live commit. Recovery after an actual live write failure uses the system snapshot and transaction record.
+
+
+## Verify a release upgrade
+
+Start an installed test VM on the earlier release. Record the Omarchy version and the boot ID. Install the checkout with `make install`.
+
+```sh
+sudo anser update --system ./root.profile.asr --user ./user.profile.asr
+anser diff --system ./root.profile.asr --user ./user.profile.asr
+pacman -Q omarchy cjson qemu-desktop voxtype-bin folio
+```
+
+Check that `omarchy-migrate --pending` lists no migrations. Its exit status is 1 when the list is empty. If Anser requests a reboot, restart the VM. Verify that the boot ID changes and that the selected packages and personal settings remain active.

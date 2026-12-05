@@ -11,7 +11,7 @@ The installed runtime uses Python 3.11 or later and Omarchy's system tools. Live
 make anser
 ./anser check --system root.profile.asr
 ./anser check --user user.profile.asr
-sudo make install
+make install
 ```
 
 Run `make install` for both installation and updates. It requests administrator privileges for the system files. It leaves the active profiles under their owners' control.
@@ -23,7 +23,7 @@ anser diff --system ./root.profile.asr --user ./user.profile.asr
 sudo anser apply --system ./root.profile.asr --user ./user.profile.asr
 ```
 
-Each desktop account applies the selected personal settings with its own permissions. Subsequent commands use their normal profile paths.
+Each desktop account applies the selected personal settings with its own permissions. Subsequent commands use their normal profile paths. Select the same two files for an update to keep these settings through the release migration.
 
 ## Apply a profile
 
@@ -35,7 +35,7 @@ Each desktop account applies the selected personal settings with its own permiss
 | `sudo anser apply --system` | Apply the machine configuration and retry pending package requests. |
 | `sudo anser apply` | Apply the system profile, then apply each desktop account's profile as its owner. |
 
-You can use `doas` for the privileged commands. An unprivileged `anser apply` prints a warning and applies the current user's profile. The explicit `--user` command requires no elevation.
+You can use `doas` for profile application and package installation. An unprivileged `anser apply` prints a warning and applies the current user's profile. The explicit `--user` command requires no elevation.
 
 To adopt the supplied personal profile, first check whether `~/.config/anser/profile.asr` already exists. If it is absent, run these commands as the desktop user.
 
@@ -47,6 +47,24 @@ install -m600 /usr/share/anser/user.profile.asr ~/.config/anser/profile.asr
 Edit your personal profile, then run `anser diff --user` and `anser apply --user`. The supplied profile enables natural scrolling, a horizontal three-finger workspace gesture, and workspace creation past the last workspace. It also selects Firefox extensions. Supply the signed local XPI files before installation if you select those extensions. [Settings and extension sources](PROFILE.md)
 
 Anser reloads Hyprland in an active session when it changes the input settings. With no active session, Hyprland reads them at the next login. If a package transaction changes the kernel or microcode, Anser prints **SYSTEM REBOOT REQUIRED**. An updated Anser executable takes effect at its next invocation.
+
+## Update Omarchy
+
+From the desktop account's terminal, run:
+
+```sh
+sudo anser update --system ./root.profile.asr --user ./user.profile.asr
+```
+
+With no paths, `sudo anser update` reads the installed system and personal profiles. Supply both paths if you keep your profiles in a checkout. With no elevation, `anser update` updates only the current account's mise tools. The installer configures sudo to keep the caller's terminal for `anser update`. Omarchy can then reuse the existing authorization during a long update.
+
+Anser tests the selected repository packages and profiles on a Btrfs snapshot. It uses a private copy of the boot partition and the desktop accounts' home directories. When the profile selects Firefox, the installed web-app launcher must open a local test URL in Firefox.
+
+Omarchy runs its release update and migrations in the active system. Its session migrations can require running services and hardware. Anser checks their script syntax before the main transaction. It rehearses additional repository transactions requested by migrations before pacman writes their files. Omarchy handles AUR updates when the system profile permits them.
+
+Anser reapplies the profiles and checks the declared packages. It checks the configured locale, keyboard settings, stored weather location, mount layout and encrypted devices. Omarchy can change Btrfs compression and access-time settings during a release update.
+
+A successful update is quiet. Restart when Anser prints **SYSTEM REBOOT REQUIRED**. After a failure, read `/var/lib/anser/update.log`. Personal updates use `~/.local/state/anser/update.log`. Repeat the command with the same profiles to resume. An interrupted package write requires verification before Anser can continue. Keep the recovery record until the package database and files agree.
 
 ## Install a package
 
