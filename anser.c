@@ -20,6 +20,7 @@
 #define PROFILE_PENDING STATE "/profile-pending"
 
 static const char usage[] = "Usage: anser {diff|apply|check} [--system|--user] [FILE.asr]\n"
+                            "       anser {diff|apply|check} --system SYSTEM.asr --user USER.asr\n"
                             "       anser install PACKAGE\n"
                             "       anser retry\n"
                             "       anser defaults\n";
@@ -240,7 +241,7 @@ int main(int argc, char **argv)
         show_defaults();
         return 0;
     }
-    if (argc < 2 || argc > 4) {
+    if (argc < 2 || argc > 6) {
         fputs(usage, stderr);
         return 1;
     }
@@ -251,18 +252,32 @@ int main(int argc, char **argv)
     bool check = !strcmp(action, "check");
     if (!apply && !check && strcmp(action, "diff"))
         fatal("%s", usage);
-    int next = 2;
     bool user = false, system = false;
-    if (argc > next && !strcmp(argv[next], "--user")) {
-        user = true;
-        next++;
-    } else if (argc > next && !strcmp(argv[next], "--system")) {
+    const char *supplied = NULL, *personal = NULL;
+    if (argc == 6) {
+        for (int i = 2; i < argc; i += 2) {
+            if (!strcmp(argv[i], "--user") && !personal)
+                personal = argv[i+1];
+            else if (!strcmp(argv[i], "--system") && !supplied)
+                supplied = argv[i+1];
+            else
+                fatal("%s", usage);
+        }
         system = true;
-        next++;
+    } else {
+        int next = 2;
+        if (argc > next && !strcmp(argv[next], "--user")) { user = true; next++; }
+        else if (argc > next && !strcmp(argv[next], "--system")) { system = true; next++; }
+        if (argc > next + 1) fatal("%s", usage);
+        if (argc == next + 1) supplied = argv[next];
     }
-    if (argc > next + 1)
-        fatal("%s", usage);
-    const char *supplied = argc == next + 1 ? argv[next] : NULL;
+    json_object *user_request = NULL;
+    if (personal) {
+        json_object *opts = read_asr(personal);
+        user_request = user_plan(opts, personal);
+        json_object_put(opts);
+        json_object_object_add(user_request, "profile_removed", json_object_new_boolean(false));
+    }
     if (apply && geteuid() && !user && !system) {
         fputs("WARNING: system configuration requires root privileges. Applying the user profile.\n", stderr);
         user = true;
@@ -323,11 +338,14 @@ int main(int argc, char **argv)
         json_object_put(request);
         json_object_put(previous);
         close(lock);
-        if (!system && !supplied && !retry)
+        if (user_request)
+            dispatch(HANDLER, apply ? "apply-selected-users" : "diff-selected-users", user_request);
+        else if (!system && !supplied && !retry)
             dispatch(HANDLER, apply ? "apply-users" : "diff-users", NULL);
     }
     json_object_put(options);
     json_object_put(plan);
     json_object_put(pending);
+    json_object_put(user_request);
     return result;
 }

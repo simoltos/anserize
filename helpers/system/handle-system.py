@@ -16,12 +16,15 @@ HELPERS = Path("/usr/lib/anser")
 UPSTREAM = Path("/usr/share/omarchy")
 
 
-def users(action):
+def users(action, selected=None):
     failed = []
     for account in manage.desktop_users():
         print(f"Personal preferences for {account.pw_name}", flush=True)
         try:
-            manage.run_for_user(account, ["/usr/bin/anser", action, "--user"])
+            if selected is None:
+                manage.run_for_user(account, ["/usr/bin/anser", action, "--user"])
+            else:
+                manage.run_for_user(account, [HELPERS / "handle-user.py", action], input=json.dumps(selected), text=True)
         except subprocess.CalledProcessError:
             failed.append(account.pw_name)
     if failed:
@@ -77,6 +80,9 @@ def main():
         users(action.removesuffix("-users"))
         return
     request = json.load(sys.stdin)
+    if action in ("apply-selected-users", "diff-selected-users"):
+        users(action.split("-")[0], request)
+        return
     if action == "install":
         if os.geteuid() != 0:
             raise ValueError("Package installation requires root privileges.")

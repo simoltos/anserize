@@ -9,20 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class InstallationTest(unittest.TestCase):
-    @unittest.skipIf(os.geteuid() == 0, "The personal update runs with ordinary user permissions.")
-    def test_unprivileged_update(self):
-        destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        command = ["make", "--no-print-directory", "update", "DESTDIR="]
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True,
-                                env={**os.environ, "XDG_DATA_HOME": str(destination)})
-        self.assertIn("WARNING:", result.stderr)
-        template = destination / "anser/user.profile.asr"
-        self.assertEqual(template.read_bytes(), (ROOT / "user.profile.asr").read_bytes())
-        before = template.stat().st_mtime_ns
-        subprocess.run(command, cwd=ROOT, capture_output=True, check=True,
-                       env={**os.environ, "XDG_DATA_HOME": str(destination)})
-        self.assertEqual(template.stat().st_mtime_ns, before)
-
     def test_selective_update(self):
         destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
@@ -40,16 +26,17 @@ class InstallationTest(unittest.TestCase):
             }
 
         self.assertNotEqual(make("update").returncode, 0)
-        make("install", check=True)
+        self.assertIn("Anser installed.", make("install", check=True).stdout)
         profile = destination / "etc/anser/root.profile.asr"
+        self.assertFalse(profile.exists())
         profile.write_text("# local profile\n")
         before = stamps()
-        make("update", check=True)
+        make("install", check=True)
         self.assertEqual(stamps(), before)
         helper = destination / "usr/lib/anser/handle-system.py"
         helper.write_text("# repair this helper")
         update = stamps()
-        make("update", check=True)
+        make("install", check=True)
         self.assertEqual({name for name, stamp in stamps().items() if update[name] != stamp},
                          {helper.relative_to(destination)})
         self.assertEqual(profile.read_text(), "# local profile\n")

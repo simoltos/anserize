@@ -14,11 +14,16 @@ make anser
 sudo make install
 ```
 
-On a new installation, the installer copies the system profile from the checkout to `/etc/anser/root.profile.asr`. Read it before the first apply. The supplied profile selects Firefox, Folio, Ghostty, QEMU Desktop, Voxtype, and cjson, among other changes.
+Run `make install` for both installation and updates. It requests administrator privileges for the system files. It leaves the active profiles under their owners' control.
 
-To update an existing installation, run `sudo make update` from the checkout. Both Make targets copy missing or changed runtime files and preserve active profiles. An unprivileged Make invocation prints a warning and updates the template in `$XDG_DATA_HOME/anser/`, normally `~/.local/share/anser/`.
+To use both profiles from a checkout for one operation, run:
 
-When upgrading from a single mixed profile, the installer splits its supported settings once. It saves the original as `/etc/anser/root.profile.asr.previous` when it splits the file. Each existing desktop account that lacks a personal profile receives its personal settings. New accounts start with Omarchy's defaults.
+```sh
+anser diff --system ./root.profile.asr --user ./user.profile.asr
+sudo anser apply --system ./root.profile.asr --user ./user.profile.asr
+```
+
+Each desktop account applies the selected personal settings with its own permissions. Subsequent commands use their normal profile paths.
 
 ## Apply a profile
 

@@ -21,11 +21,11 @@ local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.x
 xpi_manifest = .local/cache/firefox-addons.sha256
 
 .DELETE_ON_ERROR:
-.PHONY: all install update install-runtime install-machine test test-vm FORCE
+.PHONY: all install install-runtime test test-vm FORCE
 all: $(archive)
 
 anser: $(objects)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	@$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: anser
 	python3 -B -m unittest discover -s test -p '*.py'
@@ -34,7 +34,7 @@ test-vm: anser
 	python3 -B test/vm/run.py
 
 %.o: %.c anser.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	@$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 install-runtime: anser
 	install -CDm755 anser "$(DESTDIR)/usr/bin/anser"
@@ -53,35 +53,8 @@ install-runtime: anser
 		ln -sfn ../anser-retry.timer "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants/anser-retry.timer"
 	if test -n "$(local_xpis)"; then install -Cm644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
 
-install update:
-	@if test -z "$(DESTDIR)" && test "$$(id -u)" -ne 0; then \
-		printf '%s\n' 'WARNING: system components require root privileges. Updating the personal profile template.' >&2; \
-		install -CDm644 user.profile.asr "$${XDG_DATA_HOME:-$$HOME/.local/share}/anser/user.profile.asr"; \
-		exit $$?; \
-	fi; \
-	if test "$@" = update && ! test -x "$(DESTDIR)/usr/bin/anser"; then \
-		printf '%s\n' 'Anser is missing. Run make install first.' >&2; exit 1; \
-	fi; \
-	$(MAKE) --no-print-directory install-machine
-
-install-machine: install-runtime
-	@set -e; for parent in "$(DESTDIR)/etc" "$(DESTDIR)/var/lib"; do \
-		if test -d "$$parent/anserize" && ! test -e "$$parent/anser"; then ( \
-			stage=$$(mktemp -d "$$parent/.anser-XXXXXX"); \
-			trap 'rm -rf -- "$$stage"' EXIT; \
-			cp -aT -- "$$parent/anserize" "$$stage"; \
-			mv -Tn -- "$$stage" "$$parent/anser"; \
-		); fi; \
-	done
-	install -d "$(DESTDIR)/etc/anser" "$(DESTDIR)/var/lib/anser"
-	@set -e; dir="$(DESTDIR)/etc/anser"; \
-	if ! test -e "$$dir/root.profile.asr"; then \
-		source=root.profile.asr; \
-		if test -f "$$dir/profile.asr"; then source="$$dir/profile.asr"; fi; \
-		install -m644 "$$source" "$$dir/root.profile.asr"; \
-	fi
-	python3 -BE "$(DESTDIR)/usr/lib/anser/migrate-profiles.py" "$(DESTDIR)/"
-	@if test -z "$(DESTDIR)" && test -d /run/systemd/system; then systemctl daemon-reload && systemctl start anser-retry.timer; fi
+install: $(archive)
+	@python3 -BE helpers/install.py "$(archive)" "$(DESTDIR)"
 
 $(xpi_manifest): FORCE
 	@mkdir -p "$(@D)"
@@ -93,6 +66,6 @@ $(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \
-		$(MAKE) --no-print-directory install-runtime DESTDIR="$$stage"; \
+		$(MAKE) -s --no-print-directory install-runtime DESTDIR="$$stage"; \
 		tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$$stage" -cf "$$stage/runtime.tar" usr; \
 		mv -- "$$stage/runtime.tar" "$@"

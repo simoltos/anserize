@@ -27,6 +27,18 @@ class ProfileTest(unittest.TestCase):
     def execute(self, *args):
         return subprocess.run([ROOT / "anser", *args], capture_output=True, text=True)
 
+    def test_profile_pair_is_checked_before_apply(self):
+        machine = self.home / "machine.asr"
+        machine.write_text('packages.install = ["cjson"];')
+        self.profile.write_text('dock.pins = ["firefox"];')
+        for args in (("--system", machine, "--user", self.profile),
+                     ("--user", self.profile, "--system", machine)):
+            self.assertEqual(self.execute("check", *args).returncode, 0)
+        self.profile.write_text("aur.unknown = true;")
+        result = self.execute("apply", "--system", machine, "--user", self.profile)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(self.profile), result.stderr)
+
     def test_scopes_and_migration(self):
         self.profile.write_text(
             'apps { ghostty { enable = true; font_size_pt = 14; } }\n'
