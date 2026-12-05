@@ -1,4 +1,6 @@
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -17,6 +19,21 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_quiet_update_surfaces_the_native_boot_warning(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def finish(argv, stdout, stderr):
+            stdout.write((release.BOOT_WARNING + "\n").encode())
+            return subprocess.CompletedProcess(argv, 0)
+
+        with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
+              patch.object(release, "reboot_required", return_value=False),
+              patch.object(release.subprocess, "run", side_effect=finish),
+              redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err):
+            self.assertEqual(release.logged([]), 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn(f"Review {state / 'update.log'} before rebooting.", err.getvalue())
+
     def test_btrfs_tuning_keeps_the_same_encrypted_root_and_subvolume(self):
         old = "UUID=abcd / btrfs rw,relatime,compress=zstd:3,subvol=/@ 0 0"
         new = old.replace("relatime,compress=zstd:3", "noatime,compress=zstd:1")

@@ -79,14 +79,31 @@ before=$(notification_pid)
 cursor=$(journalctl -b -n 1 --show-cursor -o cat --no-pager | sed -n 's/^-- cursor: //p')
 test -n "$cursor"
 unshare --mount --propagation private -- python3 -IB - <<'PY'
+from contextlib import redirect_stdout
+import io
 import pwd
 import sys
+import tempfile
 sys.path.insert(0, "/usr/lib/anser")
 import update
 
+tester = pwd.getpwnam("tester")
 with update.release_environment({"system": {"package_apps": {}}, "packages": {"remove": []}}) as path:
-    update.account_command(pwd.getpwnam("tester"), ["/usr/bin/omarchy-update-restart", "--services-only"],
-                           path=path, check=True)
+    update.account_command(tester, ["/usr/bin/omarchy-update-restart", "--services-only"], path=path, check=True)
+
+success = b"==> Initcpio image generation successful\n"
+for completion in (b"", success):
+    with tempfile.TemporaryFile() as log, redirect_stdout(io.StringIO()) as output:
+        # A success logged before this release must not satisfy its check.
+        log.write(success + b"(1/1) Updating linux initcpios...\n" + completion)
+        log.seek(len(success))
+        update.analyze_release_log(tester, log)
+    if completion:
+        assert not output.getvalue(), output.getvalue()
+    else:
+        assert "Initramfs generation may have failed" in output.getvalue(), output.getvalue()
+        assert update.BOOT_WARNING in output.getvalue()
+print("PASS  Omarchy checks only the current release output for boot image warnings")
 PY
 after=$(notification_pid)
 test "$before" != "$after"

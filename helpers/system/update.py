@@ -22,6 +22,7 @@ import release_packages
 STATE = Path("/var/lib/anser")
 JOB = STATE / "update-job.json"
 HOOKS = Path("/etc/pacman.d/hooks")
+BOOT_WARNING = "Omarchy reported a boot image warning."
 
 TRIGGER = """[Trigger]
 Operation = Install
@@ -199,6 +200,9 @@ def release_environment(job):
                 "omarchy-snapshot": 'if [ "$#" = 1 ] && [ "$1" = create ]; then exit 0; fi\nexec /usr/bin/omarchy-snapshot "$@"',
                 "omarchy-update-system-pkgs": "exec /usr/bin/omarchy-update-pacman -Su --noconfirm",
                 "omarchy-restart-shell": 'exec /usr/lib/anser/handle-user.py _restart-shell "$@"',
+                # The stock reader expects Omarchy's own terminal transcript.
+                # Run it against this release's output once the writer has finished.
+                "omarchy-update-analyze-logs": "exit 0",
                 "omarchy-update-keyring": "exec sudo -n pacman-key --list-keys 40DFB630FF42BCFFB047046CF0134EE680CAC571",
                 "omarchy-update-mise": 'echo "Anser will update tools for each selected account."',
                 "omarchy-update-aur-pkgs": 'echo "Anser will apply the selected AUR policy after the release."',
@@ -221,6 +225,25 @@ def release_environment(job):
             subprocess.run(["umount", HOOKS], check=True)
 
 
+def analyze_release_log(account, transcript):
+    # Give the packaged checker only the current release output at the path
+    # it expects. Keep the system transcript and the desktop's /tmp private.
+    fd = transcript.fileno()
+    result = subprocess.run(
+        ["/usr/bin/bwrap", "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/",
+         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+         "--perms", "0444", "--ro-bind-data", str(fd), "/tmp/omarchy-update.log",
+         "--cap-drop", "ALL", "--cap-add", "CAP_SETUID", "--cap-add", "CAP_SETGID", "--chdir", "/",
+         "--", "/usr/bin/setpriv", "--reuid", str(account.pw_uid), "--regid", str(account.pw_gid),
+         "--clear-groups", "--no-new-privs", "--", "/usr/bin/omarchy-update-analyze-logs", "0"],
+        pass_fds=(fd,), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True,
+        env={"PATH": "/usr/bin:/bin", "OMARCHY_PATH": "/usr/share/omarchy", "LC_ALL": "C.UTF-8",
+             "USER": account.pw_name, "HOME": account.pw_dir})
+    if result.stdout.strip():
+        print(result.stdout.rstrip(), flush=True)
+        print(BOOT_WARNING, flush=True)
+
+
 def official_release(job):
     if job["phase"] != "release" or os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"):
         raise ValueError("The release requires a verified package transaction and a private mount namespace.")
@@ -228,8 +251,12 @@ def official_release(job):
     release_packages.REJECTED.unlink(missing_ok=True)
     with release_environment(job) as path:
         # Anser already owns the update transcript and the calling terminal.
-        account_command(admin, ["env", "OMARCHY_UPDATE_LOGGED=1", "/usr/bin/omarchy-update", "-y"],
-                        path=path, stdin=subprocess.DEVNULL, check=True)
+        with (STATE / "update.log").open("rb") as transcript:
+            transcript.seek(0, os.SEEK_END)
+            release = account_command(admin, ["env", "OMARCHY_UPDATE_LOGGED=1", "/usr/bin/omarchy-update", "-y"],
+                                      path=path, stdin=subprocess.DEVNULL)
+            analyze_release_log(admin, transcript)
+            release.check_returncode()
         if release_packages.REJECTED.exists():
             raise ValueError(release_packages.REJECTED.read_text().strip())
         if release_packages.PENDING.exists():
@@ -390,13 +417,17 @@ def logged(argv):
             os.fsync(log.fileno())
             log.seek(0)
             reboot = False
+            boot_warning = False
             detail = ""
             for line in log:
                 reboot |= b"SYSTEM REBOOT REQUIRED" in line
+                boot_warning |= line.rstrip() == BOOT_WARNING.encode()
                 if line.startswith((b"Release package transaction:", b"System update:", b"User profile:", b"Error:")):
                     message = line.decode(errors="replace").strip()
                     if "Command '[" not in message and not message.endswith(".py failed."):
                         detail = " ".join(message.split())[:300]
+        if boot_warning:
+            print(f"{BOOT_WARNING} Review {path} before rebooting.", file=sys.stderr)
         if proc.returncode:
             print(f"{detail or 'Anser update failed.'} See {path}.", file=sys.stderr)
         elif not os.geteuid() and (reboot or reboot_required()):
