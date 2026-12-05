@@ -138,6 +138,9 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `desktop.icons.enable` | User | Boolean | `false` | Show desktop icons on floating workspaces when the provider is available. |
 | `desktop.icons.size` | User | `32`, `40`, `56` | `40` | Set the icon size in logical pixels. |
 | `desktop.icons.spacing` | User | `4`, `8`, `16` | `8` | Set the spacing between desktop items in logical pixels. |
+| `desktop.icon_set` | User | `"original"`, `"papercraft"`, `"arcade"` | `"original"` on 4.5, `"papercraft"` on 4.6 | Select the app icons in the launcher and dock. |
+| `bar.workspaces.style` | User | `"numbers"`, `"dots"` | `"numbers"` | Select the workspace widget on the Omarchy bar. |
+| `bar.system_menu.enable` | User | Boolean | `false` | Put a button for the System menu at the right end of the bar. |
 | `desktop.branding` | System | `"omarchy"`, `"anser"` | `"omarchy"` | Select the artwork and names on the installed system. |
 | `dock.pins` | User | List of desktop entry IDs | `["org.gnome.Nautilus", "chromium", "foot", "omacalc", "omawrite", "X", "YouTube"]` | Set the dock order. Omit the `.desktop` suffix. |
 | `menu.terminals` | User | Selection from the defaults | `["alacritty", "foot", "ghostty", "kitty"]` | Set the terminal choices in Omarchy menus. |
@@ -151,6 +154,12 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `agents.NAME.install` | User | Boolean | `false` | Install the agent for the account if the executable is missing. |
 
 Set `desktop.icons.provider = true;` in the system profile to install the included component on Omarchy 4.5.0. On a system with native support, Anser uses the installed component. Personal settings control visibility and layout. The shell opens files with their default applications and supports transfers between the desktop and Folio.
+
+With the `"dots"` style, each monitor shows its occupied workspaces and its active workspace. Click the hollow dot to open a new workspace on that monitor. The dot is available when the monitor has a free workspace slot. Click the active indicator to cycle through workspace layouts.
+
+The System menu button opens the same menu as **Super + Escape**. Use that menu to select shutdown, restart, or another system action.
+
+Set `desktop.icon_set = "original";` to use the icons supplied by the apps. On 4.5, these icons are already in use. On 4.6, removing a selection previously applied by Anser restores Papercraft.
 
 For agent settings, use `claude` or `codex` for `NAME`. Select one default agent at most. You can install both agents. This personal profile selects and installs Codex.
 

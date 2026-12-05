@@ -7,12 +7,14 @@ LDLIBS += $(shell pkg-config --libs json-c libalpm)
 objects = anser.o profile.o dictionary.o packages.o util.o
 system = helpers/system
 modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_session.py firefox_theme.py manage.py defaults.py files.py agents.py agent_install.py neovim.py branding.py firefox_desktop.py)
-modules += helpers/user/user_diff.py $(system)/desktop_icons.py $(system)/desktop_icons_backport.py $(system)/system_files.py
+modules += helpers/user/user_diff.py helpers/user/shell_preferences.py
+modules += $(system)/desktop_icons.py $(system)/desktop_icons_backport.py $(system)/system_files.py
 scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py install-packages.sh handle-system.py migrate-profiles.py)
 scripts += helpers/user/handle-user.py $(system)/preflight.py
 profiles = root.profile.asr user.profile.asr
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 assets += $(system)/desktop-icons-4.5.patch
+shell_widgets = $(wildcard helpers/user/shell-plugins/*/*.* helpers/user/shell-plugins/*/i18n/*.json)
 units = $(system)/anser-retry.service $(system)/anser-retry.timer
 archive = .local/cache/runtime.tar
 local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.xpi whatsapp-slim.xpi))
@@ -40,6 +42,9 @@ install-runtime: anser
 	install -Cm644 $(modules) "$(DESTDIR)/usr/lib/anser/"
 	install -Cm755 $(scripts) "$(DESTDIR)/usr/lib/anser/"
 	install -Cm644 $(assets) $(profiles) "$(DESTDIR)/usr/share/anser/"
+	@set -e; for asset in $(shell_widgets); do \
+		install -CDm644 "$$asset" "$(DESTDIR)/usr/share/anser/$${asset#helpers/user/}"; \
+	done
 	install -Cm644 logo.png logo.txt "$(DESTDIR)/usr/share/anser/branding/"
 	install -CDm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
 	install -d "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants"
@@ -84,7 +89,7 @@ $(xpi_manifest): FORCE
 		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
 		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
 
-$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(units) logo.png logo.txt $(profiles) Makefile
+$(archive): $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(shell_widgets) $(units) logo.png logo.txt $(profiles) Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \

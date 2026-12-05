@@ -6,6 +6,7 @@ apps {
 }
 
 desktop {
+  icon_set = "original";
   icons.enable = true;
   workspace = "dwindle";
   workspaces.dynamic = true;
@@ -13,6 +14,11 @@ desktop {
     natural_scroll = true;
     workspace_swipe = true;
   }
+}
+
+bar {
+  workspaces.style = "dots";
+  system_menu.enable = true;
 }
 
 dock.pins = ["folio", "firefox", "com.mitchellh.ghostty", "omacalc", "omawrite", "X", "YouTube"];

@@ -83,7 +83,10 @@ static const struct setting settings[] = {
     {"desktop.icons.enable", "false", NULL},
     {"desktop.icons.size", "40", "32 40 56"},
     {"desktop.icons.spacing", "8", "4 8 16"},
+    {"desktop.icon_set", "\"original\"", "original papercraft arcade"},
     {"desktop.branding", "\"omarchy\"", "omarchy anser"},
+    {"bar.workspaces.style", "\"numbers\"", "numbers dots"},
+    {"bar.system_menu.enable", "false", NULL},
     {"dock.pins", "[\"org.gnome.Nautilus\",\"chromium\",\"foot\",\"omacalc\",\"omawrite\",\"X\",\"YouTube\"]", NULL},
     {"menu.terminals", "[\"alacritty\",\"foot\",\"ghostty\",\"kitty\"]", "alacritty foot ghostty kitty"},
     {"menu.browsers", "[\"chromium\",\"chrome\",\"brave\",\"brave-origin\",\"edge\",\"firefox\",\"zen\"]",
@@ -336,6 +339,7 @@ bool personal_option(const char *key)
         "apps.ghostty.font_size_pt", "apps.neovim.cmdline", "apps.firefox.addons", "apps.starship.compact",
         "desktop.workspace", "desktop.touchpad.natural_scroll", "desktop.touchpad.workspace_swipe",
         "desktop.workspaces.dynamic", "desktop.icons.enable", "desktop.icons.size", "desktop.icons.spacing",
+        "desktop.icon_set", "bar.workspaces.style", "bar.system_menu.enable",
         "dock.pins", "menu.terminals", "menu.browsers", "menu.dictation", "dictation.default",
     };
     for (size_t i = 0; i < LENGTH(exact); i++)
@@ -391,6 +395,11 @@ json_object *user_plan(json_object *options, const char *source)
         assign_bool(plan, "hyprland", "explicit");
     assign(plan, "browser", "addons", get(all, "apps.firefox.addons"));
     assign(plan, "dock", "pins", get(all, "dock.pins"));
+    if (get(options, "bar.workspaces.style"))
+        assign(plan, "shell", "workspace_style", get(all, "bar.workspaces.style"));
+    assign(plan, "shell", "system_menu", get(all, "bar.system_menu.enable"));
+    if (get(options, "desktop.icon_set"))
+        assign(plan, "shell", "icon_set", get(all, "desktop.icon_set"));
     assign(plan, "menu", "terminals", get(all, "menu.terminals"));
     assign(plan, "menu", "browsers", get(all, "menu.browsers"));
     assign(plan, "menu", "dictation", get(all, "menu.dictation"));

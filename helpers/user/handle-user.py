@@ -17,6 +17,7 @@ import tempfile
 import firefox_addons
 import firefox_assets
 import manage
+import shell_preferences
 import user_diff
 from defaults import set_defaults
 from files import user_file
@@ -189,6 +190,7 @@ def apply_preferences(plan, home, apply):
                              writer=lambda path, value: setting(path, value, apply, pins))
         manage.desktop_icons.reconcile_user(plan.get("desktop_icons", {}), home, apply, manage.write,
                                             declarative=True)
+    shell_preferences.reconcile(home, plan["shell"], manage.UPSTREAM, manage.ASSETS, apply, manage.write)
     previews = {
         "dictation": user_diff.dictation,
         "omarchy-menu.jsonc": user_diff.menu,

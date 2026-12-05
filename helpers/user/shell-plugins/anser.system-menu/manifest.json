@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "anser.system-menu",
+  "name": "System menu",
+  "version": "1.0.0",
+  "author": "Anser",
+  "description": "Open Omarchy’s menu for lock, restart, and shutdown",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "SystemMenu.qml" },
+  "barWidget": {
+    "displayName": "System menu",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
