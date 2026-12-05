@@ -198,6 +198,7 @@ def release_environment(job):
                 "sudo": 'exec /usr/bin/sudo -n "$@"',
                 "omarchy-snapshot": 'if [ "$#" = 1 ] && [ "$1" = create ]; then exit 0; fi\nexec /usr/bin/omarchy-snapshot "$@"',
                 "omarchy-update-system-pkgs": "exec /usr/bin/omarchy-update-pacman -Su --noconfirm",
+                "omarchy-restart-shell": 'exec /usr/lib/anser/handle-user.py _restart-shell "$@"',
                 "omarchy-update-keyring": "exec sudo -n pacman-key --list-keys 40DFB630FF42BCFFB047046CF0134EE680CAC571",
                 "omarchy-update-mise": 'echo "Anser will update tools for each selected account."',
                 "omarchy-update-aur-pkgs": 'echo "Anser will apply the selected AUR policy after the release."',

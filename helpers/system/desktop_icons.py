@@ -8,8 +8,10 @@ import subprocess
 import time
 
 if __package__:
+    from . import desktop_session
     from .files import user_file
 else:
+    import desktop_session
     from files import user_file
 
 
@@ -128,25 +130,14 @@ def mark_provider_change(write):
 
 
 def refresh_sessions(config_changed, apply):
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    if not (runtime / "hypr").is_dir():
-        return
     generation = GENERATION.read_text().strip() if GENERATION.is_file() else ""
     if not config_changed and not generation:
         return
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), OMARCHY_PATH="/usr/share/omarchy",
-               DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
-    probe = subprocess.run(["hyprctl", "-j", "instances"], env=env, capture_output=True, text=True)
-    if probe.returncode:
-        return
-    instances = json.loads(probe.stdout or "[]")
-    for instance in instances:
-        signature = instance["instance"]
-        if Path(signature).name != signature or not signature:
-            continue
-        directory = runtime / "hypr" / signature
+    sessions = desktop_session.environments()
+    for session in sessions:
+        display = session["WAYLAND_DISPLAY"]
+        directory = Path(session["XDG_RUNTIME_DIR"]) / "hypr" / session["HYPRLAND_INSTANCE_SIGNATURE"]
         socket = directory / ".socket.sock"
-        session = dict(env, HYPRLAND_INSTANCE_SIGNATURE=signature, WAYLAND_DISPLAY=instance["wl_socket"])
         # Older helpers marked generations after rescanning manifests. That
         # did not replace QML already loaded by the background plugin.
         seen = directory / "anser-desktop-icons-restarted-generation"
@@ -160,19 +151,12 @@ def refresh_sessions(config_changed, apply):
         if ping.returncode:
             continue
         if reload_provider:
-            # The stock restart command stops shells on every display. Only
-            # use it when the one session it can relaunch is safely unlocked.
-            if len(instances) > 1:
-                reason = "multiple Hyprland sessions are open"
-            elif subprocess.run(["omarchy-hyprland-session-locked"], env=session).returncode != 1:
-                reason = "the session is locked or its lock state is unavailable"
-            else:
-                reason = ""
+            reason = desktop_session.restart_deferral(sessions)
             if reason:
-                print(f"Defer desktop icon shell restart on {instance['wl_socket']}: {reason}. "
+                print(f"Defer desktop icon shell restart on {display}: {reason}. "
                       "The new provider will load at the next login or safe reapply.", flush=True)
             else:
-                print(f"{'Restart' if apply else 'Would restart'} the Omarchy shell on {instance['wl_socket']} "
+                print(f"{'Restart' if apply else 'Would restart'} the Omarchy shell on {display} "
                       "to load the desktop icon provider", flush=True)
                 if apply:
                     subprocess.run(["hyprctl", "reload"], env=session, check=True, stdout=subprocess.DEVNULL)
@@ -181,7 +165,7 @@ def refresh_sessions(config_changed, apply):
                         seen.write_text(generation)
                 continue
         if config_changed:
-            print(f"{'Refresh' if apply else 'Would refresh'} desktop icon settings on {instance['wl_socket']}", flush=True)
+            print(f"{'Refresh' if apply else 'Would refresh'} desktop icon settings on {display}", flush=True)
             if apply:
                 subprocess.run(["omarchy-shell", "shell", "reloadConfig"], env=session,
                                check=True, stdout=subprocess.DEVNULL)

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+import desktop_session
 import firefox_addons
 import firefox_assets
 import manage
@@ -253,6 +254,9 @@ def main():
         raise ValueError("Run the user profile command as its owner.")
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     action = sys.argv[1]
+    if action == "_restart-shell":
+        desktop_session.restart_for_update(sys.argv[2:])
+        return
     if action == "_local-settings":
         print(json.dumps(local_preferences(home)))
         return

@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "helpers/system"))
 import desktop_icons as icons
+import desktop_session
 import manage
 
 
@@ -113,6 +114,7 @@ class DesktopIconsProfile(unittest.TestCase):
 
     def start_sessions(self, count=1):
         runtime = self.home.parent / "run"
+        self.displays = []
         generation = runtime / "generation"
         instances = []
         markers = []
@@ -123,6 +125,11 @@ class DesktopIconsProfile(unittest.TestCase):
             server = socket.socket(socket.AF_UNIX)
             self.addCleanup(server.close)
             server.bind(str(directory / ".socket.sock"))
+            display = socket.socket(socket.AF_UNIX)
+            self.addCleanup(display.close)
+            display.bind(str(runtime / f"wayland-{number}"))
+            display.listen()
+            self.displays.append(display)
             markers.append(directory / "anser-desktop-icons-restarted-generation")
             instances.append({"instance": signature, "wl_socket": f"wayland-{number}"})
         generation.write_text(str(time.time_ns()))
@@ -144,6 +151,37 @@ class DesktopIconsProfile(unittest.TestCase):
 
         self.enterContext(patch.object(subprocess, "run", command))
         return instances, markers
+
+    def test_release_restart_uses_the_desktop_of_the_account(self):
+        self.start_sessions()
+        with patch.dict(os.environ, WAYLAND_DISPLAY="wayland-7", HYPRLAND_INSTANCE_SIGNATURE="stale"):
+            desktop_session.restart_for_update([])
+        self.assertEqual(self.commands, [["hyprctl", "-j", "instances"], ["omarchy-hyprland-session-locked"],
+                                         ["/usr/bin/omarchy-restart-shell"]])
+
+    def test_release_restart_after_the_last_compositor_exits(self):
+        self.start_sessions()
+        result = subprocess.CompletedProcess(["hyprctl", "-j", "instances"], 0, stdout="\n]\n\n")
+        with patch.object(subprocess, "run", return_value=result) as run:
+            desktop_session.restart_for_update([])
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("no Hyprland session", self.output.getvalue())
+
+    def test_release_restart_defers_without_a_single_usable_display(self):
+        instances, _ = self.start_sessions(2)
+        restart = ["/usr/bin/omarchy-restart-shell"]
+        desktop_session.restart_for_update([])
+        instances.pop()
+        self.lock_status = 0
+        desktop_session.restart_for_update([])
+        self.lock_status = 1
+        self.displays[0].close()  # The socket path survives its compositor.
+        desktop_session.restart_for_update([])
+        instances.clear()
+        desktop_session.restart_for_update([])
+        self.assertNotIn(restart, self.commands)
+        for reason in ("multiple Hyprland sessions", "locked", "display is unavailable", "no Hyprland session"):
+            self.assertIn(reason, self.output.getvalue())
 
     def test_live_session_refresh(self):
         _, (marker,) = self.start_sessions()

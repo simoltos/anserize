@@ -68,3 +68,32 @@ hyprctl -j getoption input:touchpad:natural_scroll | jq -e '.bool == false'
 grep -qx 'font-size = 14' ~/.config/ghostty/config
 CHECK
 echo 'PASS  system scope, two personal profiles and live Hyprland reload'
+
+# The upstream updater can return success even when the restart cover aborts.
+# Exercise its real service step over SSH with the release adapter in PATH.
+notification_pid() {
+  runuser -u tester -- env XDG_RUNTIME_DIR="/run/user/$(id -u tester)" busctl --user call \
+    org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.Notifications
+}
+before=$(notification_pid)
+cursor=$(journalctl -b -n 1 --show-cursor -o cat --no-pager | sed -n 's/^-- cursor: //p')
+test -n "$cursor"
+unshare --mount --propagation private -- python3 -IB - <<'PY'
+import pwd
+import sys
+sys.path.insert(0, "/usr/lib/anser")
+import update
+
+with update.release_environment({"system": {"package_apps": {}}, "packages": {"remove": []}}) as path:
+    update.account_command(pwd.getpwnam("tester"), ["/usr/bin/omarchy-update-restart", "--services-only"],
+                           path=path, check=True)
+PY
+after=$(notification_pid)
+test "$before" != "$after"
+journalctl --sync
+crashes=$(journalctl --quiet --after-cursor="$cursor" COREDUMP_EXE=/usr/bin/quickshell -o cat --no-pager)
+if [[ -n $crashes ]]; then
+  echo "$crashes" >&2
+  exit 1
+fi
+echo 'PASS  Omarchy restarted the shell and restored notifications without a Quickshell crash'
