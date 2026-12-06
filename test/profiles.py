@@ -66,6 +66,38 @@ class ProfileTest(unittest.TestCase):
             self.profile.write_text(f'agents.codex.version = "{version}";')
             self.assertNotEqual(self.execute("check", "--user", self.profile).returncode, 0)
 
+    def test_neovim_completion_is_a_reversible_personal_setting(self):
+        self.profile.write_text('apps.neovim.completion = "manual";\n')
+        self.assertEqual(self.execute("check", "--user", self.profile).returncode, 0)
+        self.assertIn("belongs in user.profile.asr", self.execute("check", "--system", self.profile).stderr)
+        self.profile.write_text('apps.neovim.completion = "off";\n')
+        self.assertIn("Use one of [automatic manual]", self.execute("check", "--user", self.profile).stderr)
+
+        config = self.home / ".config"
+        plugins = config / "nvim/lua/plugins"
+        override = plugins / "anser-completion.lua"
+        editor = {"cmdline": "bottom", "completion": "manual"}
+        with redirect_stdout(io.StringIO()) as output:
+            personal.neovim_preferences(config, editor, False)
+        self.assertIn("Neovim default -> manual (Ctrl+Space)", output.getvalue())
+        self.assertFalse(plugins.exists())
+        with redirect_stdout(io.StringIO()):
+            personal.neovim_preferences(config, editor, True)
+        self.assertEqual(override.read_text(), personal.MANUAL_COMPLETION)
+        cmdline = plugins / "anserize-cmdline.lua"
+        self.assertEqual(cmdline.read_text(), personal.NOICE)
+        with redirect_stdout(io.StringIO()) as output:
+            personal.neovim_preferences(config, editor, True)
+        self.assertEqual(output.getvalue(), "")
+        with redirect_stdout(io.StringIO()) as output:
+            personal.neovim_preferences(config, {"cmdline": "bottom"}, False)
+        self.assertIn("manual (Ctrl+Space) -> Neovim default", output.getvalue())
+        self.assertTrue(override.is_file())
+        with redirect_stdout(io.StringIO()):
+            personal.neovim_preferences(config, {"cmdline": "bottom"}, True)
+        self.assertFalse(override.exists())
+        self.assertEqual(cmdline.read_text(), personal.NOICE)
+
     def test_scopes_and_migration(self):
         self.profile.write_text(
             'apps { ghostty { enable = true; font_size_pt = 14; } }\n'

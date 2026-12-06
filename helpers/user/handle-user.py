@@ -28,6 +28,25 @@ from files import user_file
 
 SIZE = re.compile(r"(?m)^[ \t]*font-size[ \t]*=[^\n]*$")
 NOICE = 'return { { "folke/noice.nvim", opts = { cmdline = { view = "cmdline" } } } }\n'
+MANUAL_COMPLETION = """return {
+  {
+    "saghen/blink.cmp",
+    optional = true,
+    opts = {
+      completion = {
+        menu = { auto_show = false },
+        ghost_text = { enabled = false },
+      },
+      cmdline = {
+        completion = {
+          menu = { auto_show = false },
+          ghost_text = { enabled = false },
+        },
+      },
+    },
+  },
+}
+"""
 START = "-- Anser touchpad gesture\n"
 END = "-- End Anser touchpad gesture\n"
 SETTINGS = "-- Anser touchpad settings\n"
@@ -145,6 +164,27 @@ def reload_hyprland():
         print(f"Reloaded Hyprland on {session['wl_socket']}.", flush=True)
 
 
+def neovim_preferences(config, editor, apply):
+    cmdline = config / "nvim/lua/plugins/anserize-cmdline.lua"
+
+    def cmdline_mode(text):
+        if text is None:
+            return "Neovim default (no override)"
+        return "bottom" if text == NOICE else "custom Lua configuration"
+
+    setting(cmdline, NOICE if editor["cmdline"] == "bottom" else None, apply,
+            lambda old, new: user_diff.change("apps.neovim.cmdline", cmdline_mode(old), cmdline_mode(new)))
+
+    def completion_mode(text):
+        if text is None:
+            return "Neovim default"
+        return "manual (Ctrl+Space)" if text == MANUAL_COMPLETION else "custom Lua configuration"
+
+    completion = config / "nvim/lua/plugins/anser-completion.lua"
+    setting(completion, MANUAL_COMPLETION if editor.get("completion") == "manual" else None, apply,
+            lambda old, new: user_diff.change("apps.neovim.completion", completion_mode(old), completion_mode(new)))
+
+
 def apply_preferences(plan, home, apply):
     config = home / ".config"
     points = plan["ghostty"]["font_size_pt"]
@@ -158,15 +198,7 @@ def apply_preferences(plan, home, apply):
         new, count = SIZE.subn(f"font-size = {points}", text)
         setting(target, new if count else text.rstrip("\n") + f"\nfont-size = {points}\n", apply, user_diff.font)
 
-    cmdline = config / "nvim/lua/plugins/anserize-cmdline.lua"
-
-    def cmdline_mode(text):
-        if text is None:
-            return "Neovim default (no override)"
-        return "bottom" if text == NOICE else "custom Lua configuration"
-
-    setting(cmdline, NOICE if plan["editor"]["cmdline"] == "bottom" else None, apply,
-            lambda old, new: user_diff.change("apps.neovim.cmdline", cmdline_mode(old), cmdline_mode(new)))
+    neovim_preferences(config, plan["editor"], apply)
     layout_file = home / ".local/state/omarchy/workspace-layouts/default.lua"
     layout = plan.get("workspace", {}).get("default")
     previous_layout = layout_file.read_text() if layout_file.is_file() else None

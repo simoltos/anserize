@@ -75,6 +75,7 @@ static const struct setting settings[] = {
     {"apps.ghostty.font_size_pt", "9", NULL},
     {"apps.neovim.omarchy", "true", NULL},
     {"apps.neovim.cmdline", "\"popup\"", "popup bottom"},
+    {"apps.neovim.completion", "\"automatic\"", "automatic manual"},
     {"apps.firefox.exclude_schemes", "[]", "mailto"},
     {"apps.firefox.addons", "[]", NULL},
     {"apps.starship.compact", "false", NULL},
@@ -369,7 +370,8 @@ static void require_app(json_object *all, json_object *base, json_object *overri
 bool personal_option(const char *key)
 {
     const char *const exact[] = {
-        "apps.ghostty.font_size_pt", "apps.neovim.cmdline", "apps.firefox.addons", "apps.starship.compact",
+        "apps.ghostty.font_size_pt", "apps.neovim.cmdline", "apps.neovim.completion",
+        "apps.firefox.addons", "apps.starship.compact",
         "desktop.workspace", "desktop.touchpad.natural_scroll", "desktop.touchpad.workspace_swipe",
         "desktop.workspaces.dynamic", "desktop.icons.enable", "desktop.icons.size", "desktop.icons.spacing",
         "desktop.icon_set", "desktop.stay_awake.mode", "bar.workspaces.style", "bar.system_menu.enable",
@@ -422,6 +424,7 @@ json_object *user_plan(json_object *options, const char *source)
     if (get(options, "apps.ghostty.font_size_pt"))
         assign_bool(plan, "ghostty", "explicit");
     assign(plan, "editor", "cmdline", get(all, "apps.neovim.cmdline"));
+    assign(plan, "editor", "completion", get(all, "apps.neovim.completion"));
     copy_change(plan, all, base, "desktop.workspace", "workspace", "default");
     assign(plan, "hyprland", "natural_scroll", get(all, "desktop.touchpad.natural_scroll"));
     assign(plan, "hyprland", "workspace_swipe", get(all, "desktop.touchpad.workspace_swipe"));
@@ -501,6 +504,7 @@ json_object *make_plan(json_object *overrides, const char *source)
     require_app(all, base, overrides, source, "apps.firefox.exclude_schemes", "firefox");
     require_app(all, base, overrides, source, "apps.firefox.addons", "firefox");
     require_app(all, base, overrides, source, "apps.neovim.cmdline", "neovim");
+    require_app(all, base, overrides, source, "apps.neovim.completion", "neovim");
     if (app_enabled(all, "folio") && app_enabled(all, "nautilus"))
         fatal("%s: Folio and Nautilus share a file manager service. Turn off one of these applications.", source);
 

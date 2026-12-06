@@ -6,6 +6,7 @@ apps {
   ghostty.font_size_pt = 12;
   firefox.addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
   neovim.cmdline = "bottom";
+  neovim.completion = "manual";
   starship.compact = true;
 }
 

@@ -90,6 +90,7 @@ apps.firefox.default = ["browser", "pdf"];
 | `apps.ghostty.font_size_pt` | User | Integer from `1` to `2147483647` | `9` | Set the font size in points. |
 | `apps.neovim.omarchy` | System | Boolean | `true` | Select Omarchy's Neovim configuration. Set `false` for stock Neovim. |
 | `apps.neovim.cmdline` | User | `"popup"`, `"bottom"` | `"popup"` | Position the command line in the Omarchy Neovim configuration. Stock Neovim uses the bottom line. |
+| `apps.neovim.completion` | User | `"automatic"`, `"manual"` | `"automatic"` | In Omarchy Neovim, select `"manual"` to show completions only on request. Press **Ctrl + Space** to open the completion menu. |
 | `apps.firefox.exclude_schemes` | System | `[]`, `["mailto"]` | `[]` | Remove Firefox as a handler for these URL schemes. |
 | `apps.firefox.addons` | User | List of sources | `[]` | Select extensions for the account's default Firefox profile. |
 | `apps.firefox.profiles.NAME.addons` | User | List of sources | `[]` | Select extensions for the named Firefox profile. |
