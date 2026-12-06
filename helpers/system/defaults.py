@@ -15,6 +15,19 @@ def json_text(data):
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
+AWAKE_ON = "trigger.toggle.idle-lock-on"
+AWAKE_OFF = "trigger.toggle.idle-lock-off"
+AWAKE_FOR = "trigger.toggle.anser-awake-for"
+AWAKE_MENU = {
+    AWAKE_ON: {"icon": "", "label": "Stay Awake",
+               "when": '[[ ! -f "$XDG_RUNTIME_DIR/anser-stay-awake.active" ]]', "action": "anser stay-awake on"},
+    AWAKE_OFF: {"icon": "", "label": "Allow Sleep",
+                "when": '[[ -f "$XDG_RUNTIME_DIR/anser-stay-awake.active" ]]', "action": "anser stay-awake off"},
+    AWAKE_FOR: {"icon": "", "label": "Stay Awake for…",
+                "action": 'duration=$(omarchy-menu-input "Keep awake for (e.g. 30m, 2h)") && anser stay-awake on "$duration"'},
+}
+
+
 def set_defaults(profile, config, upstream, local, writer=None):
     changed = False
 
@@ -61,6 +74,24 @@ def set_defaults(profile, config, upstream, local, writer=None):
         entries = jsonc(target.read_text()) if target.is_file() else {}
         original = json_text(entries)
         stock = jsonc((upstream / "default/omarchy/omarchy-menu.jsonc").read_text())
+        for key, fields in AWAKE_MENU.items():
+            if menu.get("system_awake"):
+                if key != AWAKE_FOR and key not in stock:
+                    raise ValueError(f"This Omarchy version has no Stay Awake menu entry {key}.")
+                entry = entries.setdefault(key, {})
+                for field, value in fields.items():
+                    # Omarchy supplies empty icons and raw IDs for partial menu rows.
+                    if field in ("icon", "label"):
+                        entry.setdefault(field, value)
+                    else:
+                        entry[field] = value
+            elif key in entries and (entries[key].get("action") == fields["action"] or
+                                     ("when" in fields and entries[key].get("when") == fields["when"])):
+                for field, value in fields.items():
+                    if entries[key].get(field) == value:
+                        del entries[key][field]
+                if not entries[key]:
+                    del entries[key]
         for option, section in (
             ("terminals", "install.terminal."),
             ("terminals", "setup.default.terminal."),

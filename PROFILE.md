@@ -130,6 +130,7 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | Key | Profile | Accepted values | Omarchy default | Effect |
 | --- | --- | --- | --- | --- |
 | `desktop.workspace` | User | `"dwindle"`, `"scrolling"`, `"floating"` | `"dwindle"` | Set the default workspace layout. |
+| `desktop.stay_awake.mode` | User | `"omarchy"`, `"system"` | `"omarchy"` | Select what the Stay Awake control does. |
 | `desktop.workspaces.dynamic` | User | Boolean | `true` | Permit a swipe beyond the last workspace to create another workspace. |
 | `desktop.touchpad.natural_scroll` | User | Boolean | `false` | Change the direction of two-finger scrolling. |
 | `desktop.touchpad.workspace_swipe` | User | Boolean | `false` | Switch workspaces with a horizontal three-finger swipe. |
@@ -157,6 +158,16 @@ Set `desktop.icons.provider = true;` in the system profile to install the includ
 With the `"dots"` style, each monitor shows its occupied workspaces and its active workspace. Click the hollow dot to open a new workspace on that monitor. The dot is available when the monitor has a free workspace slot. Click the active indicator to cycle through workspace layouts.
 
 The System menu button opens the same menu as **Super + Escape**. Use that menu to select shutdown, restart, or another system action.
+
+Set `desktop.stay_awake.mode = "system";` to keep background work running with the lid closed.
+Use **Stay Awake** in the Toggle menu, the cup in the bar, or **Super + Ctrl + I**.
+The screen can still lock. The user service holds the system sleep and lid inhibitors until you turn it off or log out.
+Applying the profile selects the control. You decide when to turn it on.
+
+Use `anser stay-awake on` to start the service or `anser stay-awake on 2h` to select a duration.
+Use `s`, `m`, `h`, or `d` for seconds, minutes, hours, or days. A number alone means seconds.
+You can change the duration while the service runs. The menu also has a **Stay Awake for…** entry.
+Use `anser stay-awake status` to check the current state and `anser stay-awake off` to release the inhibitors.
 
 Set `desktop.icon_set = "anser-classic";` to use the colored Omarchy 4.5 artwork on 4.6. Set `desktop.icon_set = "original";` to use the icons supplied by the apps. On 4.5, these icons are already in use. On 4.6, removing a selection previously applied by Anser restores Papercraft.
 

@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 
-from defaults import jsonc
+from defaults import AWAKE_MENU, AWAKE_ON, jsonc
 
 
 def change(key, before, after):
@@ -83,6 +83,11 @@ def hyprland(previous, plan):
             else:
                 change(key, "on in session" if live else "off in session", wanted)
         reported = True
+    before_binding = previous.get("system_awake", False)
+    if bool(before_binding) != bool(plan.get("system_awake")):
+        labels = ("Omarchy idle lock", "system sleep and lid switch")
+        change("Super+Ctrl+I", labels[bool(before_binding)], labels[bool(plan.get("system_awake"))])
+        reported = True
     if not reported:
         print("Hyprland: rewrite managed rules with the same preference values")
 
@@ -96,7 +101,13 @@ def menu(old, new):
             return "Omarchy default"
         return "hidden" if value == "false" else value
 
-    for name in sorted(before.keys() | after.keys()):
+    if any(before.get(key) != after.get(key) for key in AWAKE_MENU):
+        def mode(entries):
+            return ("keep background work running with the lid closed"
+                    if entries.get(AWAKE_ON, {}).get("action") == AWAKE_MENU[AWAKE_ON]["action"]
+                    else "Omarchy idle lock and screensaver")
+        change("desktop.stay_awake.mode (menu)", mode(before), mode(after))
+    for name in sorted((before.keys() | after.keys()) - AWAKE_MENU.keys()):
         if before.get(name) != after.get(name):
             change(f"menu {name}", condition(before.get(name, {})), condition(after.get(name, {})))
 

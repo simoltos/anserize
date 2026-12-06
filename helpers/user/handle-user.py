@@ -41,6 +41,9 @@ hl.gesture = function(spec)
   return anser_gesture(spec)
 end
 """
+SHORTCUT = "-- Anser Stay Awake shortcut\n"
+END_SHORTCUT = "-- End Anser Stay Awake shortcut\n"
+AWAKE_BIND = 'if o then o.rebind("SUPER + CTRL + I", "Keep the computer awake", "anser stay-awake toggle") end\n'
 
 
 def setting(path, text, apply, preview=None):
@@ -62,14 +65,17 @@ def setting(path, text, apply, preview=None):
 
 
 def hyprland_text(original, plan):
-    for start, end in ((START, END), (SETTINGS, END_SETTINGS)):
+    for start, end in ((START, END), (SETTINGS, END_SETTINGS), (SHORTCUT, END_SHORTCUT)):
         if start in original or end in original:
             head, marker, tail = original.partition(start)
             _, close, rest = tail.partition(end)
             if not marker or not close or start in rest or end in rest:
                 raise ValueError(f"Invalid managed Hyprland section {start.strip()}.")
             original = head + rest
-    return START + GESTURE + END + original.rstrip("\n") + "\n" + SETTINGS + hyprland_settings(plan) + END_SETTINGS
+    settings = SETTINGS + hyprland_settings(plan) + END_SETTINGS
+    if plan.get("system_awake"):
+        settings += SHORTCUT + AWAKE_BIND + END_SHORTCUT
+    return START + GESTURE + END + original.rstrip("\n") + "\n" + settings
 
 
 def hyprland_settings(plan):
@@ -101,6 +107,7 @@ def hyprland_config(path, plan, apply):
                      "workspace_swipe": 'action = "workspace"' in section}
             if hyprland_settings(saved) == section:
                 previous = saved
+        previous["system_awake"] = SHORTCUT + AWAKE_BIND + END_SHORTCUT in original
         user_diff.hyprland(previous, plan)
         return True
     # Validate our Lua without loading session-only Omarchy callbacks in the verifier.

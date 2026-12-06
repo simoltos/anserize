@@ -10,6 +10,7 @@ apps {
 }
 
 desktop {
+  stay_awake.mode = "system";
   icon_set = "anser-classic";
   icons.enable = true;
   workspace = "dwindle";

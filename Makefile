@@ -10,12 +10,13 @@ modules = $(addprefix $(system)/,firefox_assets.py firefox_profiles.py firefox_s
 modules += helpers/user/personal_policy.py helpers/user/webapp_probe.py helpers/user/user_diff.py helpers/user/shell_preferences.py
 modules += $(system)/desktop_icons.py $(system)/desktop_icons_backport.py $(system)/desktop_session.py $(system)/system_files.py
 scripts = $(addprefix $(system)/,firefox_addons.py firefox-webapps.py install-packages.sh handle-system.py migrate-profiles.py)
-scripts += helpers/user/handle-user.py $(system)/preflight.py $(system)/update.py $(system)/release_packages.py
+scripts += helpers/user/handle-user.py helpers/user/stay-awake.py $(system)/preflight.py $(system)/update.py $(system)/release_packages.py
 profiles = root.profile.asr user.profile.asr
 assets = $(system)/desktop.hook $(system)/starship.toml helpers/omarchy.gpg
 assets += $(system)/desktop-icons-4.5.patch $(system)/desktop-icons-4.6.patch
 shell_widgets = $(wildcard helpers/user/classic-icons/* helpers/user/shell-plugins/*/*.* helpers/user/shell-plugins/*/i18n/*.json)
 units = $(system)/anser-retry.service $(system)/anser-retry.timer
+user_unit = helpers/user/anser-stay-awake.service
 archive = .local/cache/runtime.tar
 local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.xpi whatsapp-slim.xpi))
 xpi_manifest = .local/cache/firefox-addons.sha256
@@ -50,6 +51,7 @@ install-runtime: anser
 	install -CDm644 $(system)/firefox-addons.LICENSE "$(DESTDIR)/usr/share/anser/firefox-addons/LICENSE"
 	install -d "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants"
 	install -Cm644 $(units) "$(DESTDIR)/usr/lib/systemd/system/"
+	install -CDm644 $(user_unit) "$(DESTDIR)/usr/lib/systemd/user/anser-stay-awake.service"
 	@test "$$(readlink "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants/anser-retry.timer")" = ../anser-retry.timer || \
 		ln -sfn ../anser-retry.timer "$(DESTDIR)/usr/lib/systemd/system/timers.target.wants/anser-retry.timer"
 	if test -n "$(local_xpis)"; then install -Cm644 $(local_xpis) "$(DESTDIR)/usr/share/anser/firefox-addons/"; fi
@@ -63,7 +65,7 @@ $(xpi_manifest): FORCE
 		if test -n "$(local_xpis)"; then sha256sum $(local_xpis) > "$$temp"; fi; \
 		cmp -s "$$temp" "$@" || mv -- "$$temp" "$@"
 
-$(archive): $(system)/sudoers-update $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(shell_widgets) $(units) logo.png logo.txt $(profiles) Makefile
+$(archive): $(system)/sudoers-update $(xpi_manifest) $(system)/firefox-addons.LICENSE anser $(modules) $(scripts) $(assets) $(shell_widgets) $(units) $(user_unit) logo.png logo.txt $(profiles) Makefile
 	@mkdir -p "$(@D)"
 	+@set -e; stage=$$(mktemp -d "$(CURDIR)/$(@D)/package-XXXXXX"); \
 		trap 'rm -rf -- "$$stage"' EXIT; \

@@ -80,6 +80,7 @@ static const struct setting settings[] = {
     {"apps.starship.compact", "false", NULL},
     {"apps.voxtype.choose_model", "false", NULL},
     {"desktop.workspace", "\"dwindle\"", "dwindle scrolling floating"},
+    {"desktop.stay_awake.mode", "\"omarchy\"", "omarchy system"},
     {"desktop.touchpad.natural_scroll", "false", NULL},
     {"desktop.touchpad.workspace_swipe", "false", NULL},
     {"desktop.workspaces.dynamic", "true", NULL},
@@ -371,7 +372,7 @@ bool personal_option(const char *key)
         "apps.ghostty.font_size_pt", "apps.neovim.cmdline", "apps.firefox.addons", "apps.starship.compact",
         "desktop.workspace", "desktop.touchpad.natural_scroll", "desktop.touchpad.workspace_swipe",
         "desktop.workspaces.dynamic", "desktop.icons.enable", "desktop.icons.size", "desktop.icons.spacing",
-        "desktop.icon_set", "bar.workspaces.style", "bar.system_menu.enable",
+        "desktop.icon_set", "desktop.stay_awake.mode", "bar.workspaces.style", "bar.system_menu.enable",
         "dock.pins", "menu.terminals", "menu.browsers", "menu.dictation", "dictation.default",
     };
     for (size_t i = 0; i < LENGTH(exact); i++)
@@ -425,8 +426,14 @@ json_object *user_plan(json_object *options, const char *source)
     assign(plan, "hyprland", "natural_scroll", get(all, "desktop.touchpad.natural_scroll"));
     assign(plan, "hyprland", "workspace_swipe", get(all, "desktop.touchpad.workspace_swipe"));
     assign(plan, "hyprland", "dynamic_workspaces", get(all, "desktop.workspaces.dynamic"));
+    bool system_awake = !strcmp(string_at(all, "desktop.stay_awake.mode"), "system");
+    if (system_awake) {
+        assign_bool(plan, "shell", "system_awake");
+        assign_bool(plan, "menu", "system_awake");
+        assign_bool(plan, "hyprland", "system_awake");
+    }
     if (get(options, "desktop.touchpad.natural_scroll") || get(options, "desktop.touchpad.workspace_swipe") ||
-        get(options, "desktop.workspaces.dynamic"))
+        get(options, "desktop.workspaces.dynamic") || system_awake)
         assign_bool(plan, "hyprland", "explicit");
     assign(plan, "browser", "addons", get(all, "apps.firefox.addons"));
     assign(plan, "dock", "pins", get(all, "dock.pins"));

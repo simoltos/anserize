@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep the computer awake during the desktop session
+Requisite=graphical-session.target
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=notify-reload
+ExecStart=/usr/lib/anser/stay-awake.py _hold
+ExecStopPost=/usr/bin/rm -f %t/anser-stay-awake.active
+TimeoutStartSec=15

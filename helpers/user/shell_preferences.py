@@ -13,6 +13,8 @@ BAR_SECTIONS = ("left", "centerBegin", "center", "centerEnd", "right", "tray")
 NUMBERS = "omarchy.workspaces"
 DOTS = "anser.workspaces"
 SYSTEM_MENU = "anser.system-menu"
+INDICATORS = "omarchy.indicators"
+ANSER_INDICATORS = "anser.indicators"
 ICONS_SELECTOR = Path("/usr/bin/omarchy-icons-set")
 
 
@@ -30,7 +32,7 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     style = plan.get("workspace_style", "numbers")
     enabled = plan["system_menu"]
     if layout is None:
-        if not (explicit_style or enabled):
+        if not (explicit_style or enabled or plan.get("system_awake")):
             return
         layout = json.loads(stock.read_text())["bar"]["layout"]
     if not isinstance(layout, dict):
@@ -56,6 +58,9 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
                     replacement = dict(entry, id=workspace_id) if isinstance(entry, dict) else workspace_id
                     revised.append(replacement)
                     workspace_added = True
+            elif name in (INDICATORS, ANSER_INDICATORS):
+                selected = ANSER_INDICATORS if plan.get("system_awake") else INDICATORS
+                revised.append(dict(entry, id=selected) if isinstance(entry, dict) else selected)
             elif name == SYSTEM_MENU:
                 if menu is None:
                     menu = entry
@@ -67,6 +72,14 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     if enabled:
         updated.setdefault("right", []).append(menu if menu is not None else {"id": SYSTEM_MENU})
 
+    if plan.get("system_awake") and any(name in (INDICATORS, ANSER_INDICATORS) for name in ids):
+        refreshed = install_indicators(home, upstream, assets, apply, write)
+        if INDICATORS in ids:
+            change("Stay Awake (bar)", "Omarchy idle lock", "keep the computer awake with the lid closed")
+        elif refreshed:
+            print("Stay Awake: refresh the system sleep indicator")
+    elif ANSER_INDICATORS in ids:
+        print("Stay Awake: restore the Omarchy idle indicator")
     new_widgets = []
     if style == "dots":
         new_widgets.append((DOTS, "bar.workspaces.style"))
@@ -90,6 +103,29 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     if apply:
         config.setdefault("bar", {})["layout"] = {**layout, **updated}
         write(user_file(path), json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+
+
+def install_indicators(home, upstream, assets, apply, write):
+    source = upstream / "shell/plugins/bar/widgets"
+    widget = (source / "Indicators.qml").read_text()
+    loader = '"../indicators/" + indicatorSlot.indicatorId + ".qml"'
+    if widget.count(loader) != 1:
+        raise ValueError("This Omarchy version uses an unknown Stay Awake indicator layout.")
+    native = json.dumps((source.parent / "indicators").as_uri() + "/")
+    personal = json.dumps((assets / "shell-plugins/anser.indicators/StayAwake.qml").as_uri())
+    widget = widget.replace(loader, f'indicatorSlot.indicatorId === "StayAwake" ? {personal} : '
+                            f'{native} + indicatorSlot.indicatorId + ".qml"')
+    manifest = json.loads((source / "Indicators.manifest.json").read_text())
+    manifest.update(id=ANSER_INDICATORS, name="Anser indicators", omarchy={"clonedFrom": INDICATORS})
+    target = home / ".config/omarchy/plugins" / ANSER_INDICATORS
+    changed = False
+    for name, content in (("Indicators.qml", widget), ("manifest.json", json.dumps(manifest, indent=2)+"\n")):
+        path = target / name
+        if not path.is_file() or path.read_text() != content:
+            changed = True
+            if apply:
+                write(user_file(path), content)
+    return changed
 
 
 def install_widget(home, assets, plugin, apply, write):
@@ -153,4 +189,14 @@ def icon_set(home, selected, upstream, apply, write):
 
 def reconcile(home, plan, upstream, assets, apply, write):
     bar_preferences(home, plan, upstream, assets, apply, write)
+    if not plan.get("system_awake"):
+        directory = home / ".config/omarchy/plugins" / ANSER_INDICATORS
+        files = [directory / name for name in ("manifest.json", "Indicators.qml")]
+        if any(path.is_file() for path in files):
+            print("Stay Awake: remove the Anser indicator files")
+            if apply:
+                for path in files:
+                    write(path, None)
+                if not any(directory.iterdir()):
+                    directory.rmdir()
     icon_set(home, plan.get("icon_set"), upstream, apply, write)

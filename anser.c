@@ -23,6 +23,7 @@
 static const char usage[] = "Usage: anser {diff|apply|check|update} [--system|--user] [FILE.asr]\n"
                             "       anser {diff|apply|check|update} --system SYSTEM.asr --user USER.asr\n"
                             "       anser install PACKAGE\n"
+                            "       anser stay-awake [toggle|on [DURATION]|off|status]\n"
                             "       anser retry\n"
                             "       anser defaults\n";
 
@@ -275,8 +276,8 @@ static int personal_profile(const char *action, const char *path)
 int main(int argc, char **argv)
 {
     atexit(free_strings);
-    if (argc >= 2 && !strcmp(argv[1], "update")) {
-        argv[1] = "/usr/lib/anser/update.py";
+    if (argc >= 2 && (!strcmp(argv[1], "update") || !strcmp(argv[1], "stay-awake"))) {
+        argv[1] = !strcmp(argv[1], "update") ? "/usr/lib/anser/update.py" : "/usr/lib/anser/stay-awake.py";
         execv(argv[1], argv + 1);
         system_error("Cannot start", argv[1]);
     }

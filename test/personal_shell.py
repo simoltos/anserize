@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "helpers/user"), str(ROOT / "helpers/system")]
 import manage
 import shell_preferences as shell
+import defaults
 
 
 class PersonalShell(unittest.TestCase):
@@ -107,3 +108,61 @@ class PersonalShell(unittest.TestCase):
         profile.write_text('bar.workspaces.style = "fixed";\n')
         invalid = subprocess.run([*command, "--user", profile], capture_output=True, text=True)
         self.assertIn("Use one of [numbers dots]", invalid.stderr)
+
+    def test_system_awake_uses_the_stock_indicator_layout_and_restores_the_menu(self):
+        widgets = self.upstream / "shell/plugins/bar/widgets"
+        manage.write(widgets / "Indicators.qml", 'source: Qt.resolvedUrl("../indicators/" + indicatorSlot.indicatorId + ".qml")')
+        manage.write(widgets / "Indicators.manifest.json", json.dumps({"id": shell.INDICATORS}))
+        entry = {"id": shell.INDICATORS, "items": ["Dnd", "StayAwake"]}
+        self.stock_config["bar"]["layout"]["centerBegin"] = [entry]
+        manage.write(self.stock, json.dumps(self.stock_config))
+        menu = self.home / ".config/omarchy/extensions/omarchy-menu.jsonc"
+        original = {defaults.AWAKE_ON: {"icon": "local"}, "test.item": {"action": "test-command"}}
+        manage.write(menu, json.dumps(original))
+        stock_menu = {key: {} for key in (defaults.AWAKE_ON, defaults.AWAKE_OFF)}
+        manage.write(self.upstream / "default/omarchy/omarchy-menu.jsonc", json.dumps(stock_menu))
+
+        def reconcile(enabled, apply):
+            with redirect_stdout(io.StringIO()) as output:
+                shell.reconcile(self.home, {"system_awake": enabled, "system_menu": False},
+                                self.upstream, self.assets, apply, manage.write)
+                def writer(path, content):
+                    if apply:
+                        return manage.write(path, content)
+                    return True
+                defaults.set_defaults({"menu": {"system_awake": enabled}}, self.home / ".config",
+                                      self.upstream, self.assets, writer)
+            return output.getvalue()
+
+        preview = reconcile(True, False)
+        self.assertIn("keep the computer awake with the lid closed", preview)
+        self.assertFalse(self.config.exists())
+        self.assertEqual(json.loads(menu.read_text()), original)
+        self.assertEqual(preview, reconcile(True, True))
+        config = json.loads(self.config.read_text())
+        self.assertEqual(config["bar"]["layout"]["centerBegin"], [dict(entry, id=shell.ANSER_INDICATORS)])
+        self.assertEqual(json.loads(menu.read_text())[defaults.AWAKE_ON]["action"], "anser stay-awake on")
+        clone = self.config.parent / "plugins" / shell.ANSER_INDICATORS
+        self.assertIn((self.assets / "shell-plugins/anser.indicators/StayAwake.qml").as_uri(),
+                      (clone / "Indicators.qml").read_text())
+        self.assertEqual(reconcile(True, True), "")
+        # A manual edit can restore the stock layout while the clone is still present.
+        manage.write(self.config, json.dumps(self.stock_config))
+        self.assertIn("keep the computer awake with the lid closed", reconcile(True, False))
+        reconcile(True, True)
+        reconcile(False, True)
+        self.assertEqual(json.loads(self.config.read_text()), self.stock_config)
+        self.assertEqual(json.loads(menu.read_text()), original)
+        self.assertFalse(clone.exists())
+
+    def test_stay_awake_profile_scope_and_values(self):
+        profile = self.home / "awake.asr"
+        for value in ("system", "omarchy"):
+            profile.write_text(f'desktop.stay_awake.mode = "{value}";\n')
+            self.assertEqual(subprocess.run([ROOT / "anser", "check", "--user", profile],
+                                            capture_output=True).returncode, 0)
+        wrong_scope = subprocess.run([ROOT / "anser", "check", "--system", profile], capture_output=True, text=True)
+        self.assertIn("belongs in user.profile.asr", wrong_scope.stderr)
+        profile.write_text('desktop.stay_awake.mode = "always";\n')
+        invalid = subprocess.run([ROOT / "anser", "check", "--user", profile], capture_output=True, text=True)
+        self.assertIn("Use one of [omarchy system]", invalid.stderr)

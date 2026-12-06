@@ -22,6 +22,7 @@ apps.ghostty.font_size_pt = 14;
 desktop.touchpad.natural_scroll = true;
 desktop.touchpad.workspace_swipe = true;
 desktop.workspaces.dynamic = true;
+desktop.stay_awake.mode = "system";
 PROFILE
 runuser -u anser-second -- bash -c 'echo "apps.ghostty.font_size_pt = 17;" > ~/.config/anser/profile.asr'
 anser apply --system
@@ -69,6 +70,42 @@ grep -qx 'font-size = 14' ~/.config/ghostty/config
 CHECK
 echo 'PASS  system scope, two personal profiles and live Hyprland reload'
 
+runuser -u tester -- bash -eu <<'CHECK'
+export XDG_RUNTIME_DIR=/run/user/$(id -u) OMARCHY_PATH=/usr/share/omarchy
+export HYPRLAND_INSTANCE_SIGNATURE=$(hyprctl -j instances | jq -r '.[0].instance')
+unit=anser-stay-awake.service
+menu=~/.config/omarchy/extensions/omarchy-menu.jsonc
+held() {
+  busctl --system --json=short call org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager ListInhibitors | jq -e --argjson uid "$(id -u)" \
+    'any(.data[0][]; .[1]=="Anser" and .[3]=="block" and .[4]==$uid and (.[0]|split(":")|sort)==["handle-lid-switch","sleep"])' >/dev/null
+}
+test "$(anser stay-awake status)" = off
+idle=$(omarchy-toggle-idle status)
+hyprctl -j binds | jq -e 'any(.[]; .modmask==68 and (.key|ascii_upcase)=="I" and .description=="Keep the computer awake")'
+bash -ec "$(jq -er '.["trigger.toggle.idle-lock-on"].action' "$menu")"
+held
+pid=$(systemctl --user show -p MainPID --value "$unit")
+test "$pid" -gt 0
+anser apply --user
+anser stay-awake on 2h
+test "$(systemctl --user show -p MainPID --value "$unit")" = "$pid"
+if anser stay-awake on bad; then exit 1; fi
+held
+test "$(omarchy-toggle-idle status)" = "$idle"
+anser stay-awake on 1s
+for ((i=0; i<50; i++)); do
+  if [[ $(anser stay-awake status) == off ]]; then break; fi
+  sleep 0.1
+done
+test "$(anser stay-awake status)" = off
+if held; then exit 1; fi
+anser stay-awake toggle
+bash -ec "$(jq -er '.["trigger.toggle.idle-lock-off"].action' "$menu")"
+if held; then exit 1; fi
+CHECK
+echo 'PASS  Stay Awake menu, shortcut, real sleep and lid inhibitors, profile reapply, deadline change and expiry'
+
 # The upstream updater can return success even when the restart cover aborts.
 # Exercise its real service step over SSH with the release adapter in PATH.
 notification_pid() {
@@ -76,6 +113,9 @@ notification_pid() {
     org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.Notifications
 }
 before=$(notification_pid)
+tester_ctl=(runuser -u tester -- env XDG_RUNTIME_DIR="/run/user/$(id -u tester)")
+"${tester_ctl[@]}" anser stay-awake on
+awake_pid=$("${tester_ctl[@]}" systemctl --user show anser-stay-awake.service -p MainPID --value)
 cursor=$(journalctl -b -n 1 --show-cursor -o cat --no-pager | sed -n 's/^-- cursor: //p')
 test -n "$cursor"
 unshare --mount --propagation private -- python3 -IB - <<'PY'
@@ -107,6 +147,7 @@ print("PASS  Omarchy checks only the current release output for boot image warni
 PY
 after=$(notification_pid)
 test "$before" != "$after"
+test "$awake_pid" = "$("${tester_ctl[@]}" systemctl --user show anser-stay-awake.service -p MainPID --value)"
 journalctl --sync
 crashes=$(journalctl --quiet --after-cursor="$cursor" COREDUMP_EXE=/usr/bin/quickshell -o cat --no-pager)
 if [[ -n $crashes ]]; then
@@ -114,3 +155,24 @@ if [[ -n $crashes ]]; then
   exit 1
 fi
 echo 'PASS  Omarchy restarted the shell and restored notifications without a Quickshell crash'
+
+# The SSH login keeps the user manager alive after the graphical logout.
+desktop_session=$(loginctl show-seat seat0 -p ActiveSession --value)
+test "$(loginctl show-session "$desktop_session" -p Name --value)" = tester
+"${tester_ctl[@]}" env OMARCHY_PATH=/usr/share/omarchy bash -eu <<'CHECK'
+omarchy-shell lock lock
+for ((i=0; i<50; i++)); do
+  if [[ $(omarchy-shell lock isLocked) == true ]]; then break; fi
+  sleep 0.1
+done
+test "$(omarchy-shell lock isLocked)" = true
+systemctl --user is-active --quiet anser-stay-awake.service
+CHECK
+loginctl terminate-session "$desktop_session"
+active="/run/user/$(id -u tester)/anser-stay-awake.active"
+for ((i=0; i<100; i++)); do
+  if [[ ! -e $active ]]; then break; fi
+  sleep 0.1
+done
+test ! -e "$active"
+echo 'PASS  Screen lock preserves the inhibitor and graphical logout releases it'
