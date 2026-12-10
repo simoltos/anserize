@@ -267,6 +267,7 @@ def update_tools(plan, home):
         # Omarchy explicitly resets the cooldown. Use mise directly when the
         # account declares a policy so the configured cooldown takes effect.
         command = ["/usr/bin/mise", "up", "--global"] if policy else ["/usr/bin/omarchy-update-mise"]
+        print(f"Updating mise tools for {home.name}...", flush=True)
         subprocess.run(command, cwd=home, check=True)
 
 

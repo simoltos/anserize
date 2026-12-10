@@ -611,6 +611,8 @@ static enum result transact(struct transaction *worker, json_object *packages, b
             fputs("The trial resolved different package versions.\n", stderr);
             goto done;
         }
+        if (worker->mode == LIVE && get(packages, "update"))
+            fputs("Testing the package transaction on a snapshot...\n", stderr);
         if (worker->mode == LIVE &&
             !check_candidate(worker, packages, plan, full, upgrading || alpm_trans_get_remove(handle))) {
             result = RETRY;
@@ -628,6 +630,8 @@ static enum result transact(struct transaction *worker, json_object *packages, b
         worker->commit_failed = false;
         worker->committing = false;
         worker->live_plan = worker->mode == LIVE ? plan : NULL;
+        if (worker->mode == LIVE && get(packages, "update"))
+            fputs("Installing the verified package transaction on the system...\n", stderr);
         int committed = alpm_trans_commit(handle, &details);
         files_started = worker->committing && worker->mode != FETCH;
         worker->committing = false;

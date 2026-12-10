@@ -339,12 +339,14 @@ def system_update(request, packages):
 
 def run_release(job, packages):
     if job["phase"] == "prepare":
+        print("Checking free space and resolving repository packages...", flush=True)
         subprocess.run(["/usr/bin/omarchy-update-requires-free-space"], check=True)
         package_worker("upgrade", {**packages, "update": job})
         job = json.loads(JOB.read_text())
         if job["phase"] != "release":
             raise ValueError("The package worker did not record a completed transaction.")
     if job["phase"] == "release":
+        print("Applying the system profile and running Omarchy migrations...", flush=True)
         if not job.get("snapshot_taken"):
             subprocess.run(["/usr/bin/omarchy", "snapshot", "create"], check=True,
                            env=dict(os.environ, OMARCHY_PATH="/usr/share/omarchy"))
@@ -363,6 +365,7 @@ def run_release(job, packages):
 
 def finish_update(job):
     if job["phase"] == "boot":
+        print("Verifying installed packages and boot files...", flush=True)
         # AUR helpers and user hooks can change software outside the main
         # transaction. Verify the declaration again before verifying boot.
         installed = json.loads(subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True))
@@ -402,6 +405,49 @@ def reboot_required():
     return False
 
 
+def display_log(log, finished, output_fd):
+    # The worker writes directly to the transcript: Omarchy's boot checker
+    # can read it before the worker exits. pread leaves the writer's offset alone.
+    offset = 0
+    while True:
+        done = finished.is_set()
+        chunk = os.pread(log.fileno(), 65536, offset)
+        if chunk:
+            try:
+                offset += os.write(output_fd, chunk)
+            except OSError:
+                # The terminal or downstream pipe closed. The transcript
+                # and the worker's exit status still belong to this update.
+                return
+        elif done:
+            return
+        else:
+            finished.wait(0.1)
+
+
+def update_summary(log, status):
+    log.seek(0)
+    reboot = False
+    boot_warning = False
+    detail = ""
+    line = b"\n"
+    for line in log:
+        reboot |= b"SYSTEM REBOOT REQUIRED" in line
+        boot_warning |= line.rstrip() == BOOT_WARNING.encode()
+        if line.startswith((b"Release package transaction:", b"System update:", b"User profile:",
+                            b"Package preflight:", b"Cannot apply the Anser desktop rules:", b"Error:")):
+            message = line.decode(errors="replace").strip()
+            if not message.partition(": ")[2].startswith("Command '") and not message.endswith(".py failed."):
+                detail = " ".join(message.split())[:300]
+    if not status:
+        if not line.endswith(b"\n"):
+            log.write(b"\n")
+        log.write(b"Update complete.\n")
+        if not os.geteuid() and (reboot or reboot_required()):
+            log.write(b"SYSTEM REBOOT REQUIRED\n")
+    return boot_warning, detail
+
+
 def logged(argv):
     directory = STATE if not os.geteuid() else Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".local/state/anser"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -409,30 +455,30 @@ def logged(argv):
     # Publish the transcript before starting. It survives a power loss, and
     # another invocation cannot replace it while the first one still writes.
     with (directory / "update-command.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for the current Anser update to finish...", file=sys.stderr, flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         with tempfile.NamedTemporaryFile(mode="w+b", dir=directory, delete=False) as log:
             os.replace(log.name, path)
-            proc = subprocess.run(["/usr/bin/anser", "_update", *argv], stdout=log, stderr=subprocess.STDOUT)
+            log.write(b"Reading the selected Anser profiles...\n")
             log.flush()
-            os.fsync(log.fileno())
-            log.seek(0)
-            reboot = False
-            boot_warning = False
-            detail = ""
-            for line in log:
-                reboot |= b"SYSTEM REBOOT REQUIRED" in line
-                boot_warning |= line.rstrip() == BOOT_WARNING.encode()
-                if line.startswith((b"Release package transaction:", b"System update:", b"User profile:",
-                                    b"Package preflight:", b"Cannot apply the Anser desktop rules:", b"Error:")):
-                    message = line.decode(errors="replace").strip()
-                    if not message.partition(": ")[2].startswith("Command '") and not message.endswith(".py failed."):
-                        detail = " ".join(message.split())[:300]
+            finished = threading.Event()
+            display = threading.Thread(target=display_log, args=(log, finished, sys.stdout.fileno()))
+            display.start()
+            try:
+                proc = subprocess.run(["/usr/bin/anser", "_update", *argv], stdout=log, stderr=subprocess.STDOUT)
+                boot_warning, detail = update_summary(log, proc.returncode)
+                log.flush()
+                os.fsync(log.fileno())
+            finally:
+                finished.set()
+                display.join()
         if boot_warning:
             print(f"{BOOT_WARNING} Review {path} before rebooting.", file=sys.stderr)
         if proc.returncode:
             print(f"{detail or 'Anser update failed.'} See {path}.", file=sys.stderr)
-        elif not os.geteuid() and (reboot or reboot_required()):
-            print("SYSTEM REBOOT REQUIRED")
     return proc.returncode
 
 

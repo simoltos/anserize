@@ -64,7 +64,7 @@ Omarchy runs its release update and migrations in the active system. Its session
 
 Anser reapplies the profiles and checks the declared packages. It checks the configured locale, keyboard settings, stored weather location, mount layout and encrypted devices. Omarchy can change Btrfs compression and access-time settings during a release update.
 
-A successful update is quiet. Restart when Anser prints **SYSTEM REBOOT REQUIRED**. After a failure, read `/var/lib/anser/update.log`. Personal updates use `~/.local/state/anser/update.log`. Repeat the command with the same profiles to resume. An interrupted package write requires verification before Anser can continue. Keep the recovery record until the package database and files agree.
+Anser shows progress in the terminal during the update. It also records the output in `/var/lib/anser/update.log`. Personal updates use `~/.local/state/anser/update.log`. After the update finishes, restart if Anser prints **SYSTEM REBOOT REQUIRED**. After a failure, read the log and repeat the command with the same profiles to resume. An interrupted package write requires verification before Anser can continue. Keep the recovery record until the package database and files agree.
 
 ## Install a package
 

@@ -2,7 +2,9 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,7 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_quiet_update_surfaces_the_native_boot_warning(self):
+    def test_update_surfaces_the_native_boot_warning(self):
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
         def finish(argv, stdout, stderr):
@@ -29,9 +31,10 @@ class ReleaseTest(unittest.TestCase):
         with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
               patch.object(release, "reboot_required", return_value=False),
               patch.object(release.subprocess, "run", side_effect=finish),
-              redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err):
+              tempfile.TemporaryFile(mode="w+") as out, redirect_stdout(out), redirect_stderr(io.StringIO()) as err):
             self.assertEqual(release.logged([]), 0)
-        self.assertEqual(out.getvalue(), "")
+            out.seek(0)
+            self.assertIn(release.BOOT_WARNING, out.read())
         self.assertIn(f"Review {state / 'update.log'} before rebooting.", err.getvalue())
 
     def test_failed_preflight_surfaces_the_desktop_hook_error(self):
@@ -46,10 +49,58 @@ class ReleaseTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 1)
 
         with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
-              patch.object(release.subprocess, "run", side_effect=finish), redirect_stderr(io.StringIO()) as err):
+              patch.object(release.subprocess, "run", side_effect=finish),
+              tempfile.TemporaryFile(mode="w+") as out, redirect_stdout(out), redirect_stderr(io.StringIO()) as err):
             self.assertEqual(release.logged([]), 1)
         self.assertIn(problem, err.getvalue())
         self.assertIn(f"See {state / 'update.log'}", err.getvalue())
+
+    def test_update_displays_partial_output_before_the_worker_finishes(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        reader, writer = os.pipe()
+        pipe = self.enterContext(os.fdopen(reader, "rb", buffering=0))
+        terminal = self.enterContext(os.fdopen(writer, "w"))
+        received = bytearray()
+        progress = b"downloading\r50%"
+
+        def finish(argv, stdout, stderr):
+            self.assertEqual(stderr, subprocess.STDOUT)
+            stdout.write(progress)
+            stdout.flush()
+            while progress not in received:
+                self.assertTrue(select.select([pipe], [], [], 3)[0], "progress was buffered until exit")
+                received.extend(pipe.read(4096))
+            self.assertTrue((state / "update.log").read_bytes().endswith(progress))
+            stdout.write(b"\r100%\n")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
+              patch.object(release, "reboot_required", return_value=False),
+              patch.object(release.subprocess, "run", side_effect=finish),
+              redirect_stdout(terminal), redirect_stderr(io.StringIO())):
+            self.assertEqual(release.logged([]), 0)
+        terminal.close()
+        received.extend(pipe.read())
+        transcript = (state / "update.log").read_bytes()
+        self.assertTrue(transcript.endswith(progress + b"\r100%\nUpdate complete.\n"))
+        self.assertEqual(received, transcript)
+
+    def test_closed_output_pipe_keeps_the_log_and_reboot_notice(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        reader, writer = os.pipe()
+        os.close(reader)
+        terminal = self.enterContext(os.fdopen(writer, "w"))
+
+        def finish(argv, stdout, stderr):
+            stdout.write(b"package work finished")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
+              patch.object(release, "reboot_required", return_value=True),
+              patch.object(release.subprocess, "run", side_effect=finish), redirect_stdout(terminal)):
+            self.assertEqual(release.logged([]), 0)
+        transcript = (state / "update.log").read_bytes()
+        self.assertTrue(transcript.endswith(b"package work finished\nUpdate complete.\nSYSTEM REBOOT REQUIRED\n"))
 
     def test_btrfs_tuning_keeps_the_same_encrypted_root_and_subvolume(self):
         old = "UUID=abcd / btrfs rw,relatime,compress=zstd:3,subvol=/@ 0 0"
