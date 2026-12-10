@@ -42,7 +42,9 @@ class DesktopIconsBackportTest(unittest.TestCase):
         self.command = self.root / icons.COMMAND
         self.enterContext(patch.multiple(icons, ROOT=self.root, STATE=self.state, ASSET=self.asset))
         self.native = self.enterContext(patch.object(icons, "native_available", return_value=False))
-        self.enterContext(patch.object(icons.subprocess, "check_output", return_value='{"omarchy":"4.5.0-3"}'))
+        self.inventory = self.enterContext(
+            patch.object(icons.subprocess, "check_output", return_value='{"omarchy":"4.5.0-3"}')
+        )
 
     def test_apply_refresh_and_release(self):
         self.assertTrue(icons.ensure(True, apply=False))
@@ -59,6 +61,27 @@ class DesktopIconsBackportTest(unittest.TestCase):
         self.assertEqual(self.installed.read_text(), "first\nstock\nlast\nunrelated\n")
         self.assertFalse(self.command.exists())
         self.assertFalse(self.state.exists())
+
+    def test_patch_release_reuses_the_46_integration(self):
+        integration = self.asset.with_name("desktop-icons-4.6.patch")
+        patch_46 = icons.sections(self.asset.read_text())[self.shared].replace("+floating\n", "+floating 4.6\n")
+        integration.write_text(patch_46)
+        self.inventory.return_value = '{"omarchy":"4.6.0-1"}'
+        self.assertTrue(icons.ensure(True))
+        self.assertEqual(self.installed.read_text(), "first\nfloating 4.6\nlast\n")
+
+        # A package update overwrites its integration files, and retains the private provider.
+        self.installed.write_text("first\nstock\nlast\n")
+        self.inventory.return_value = '{"omarchy":"4.6.1-1"}'
+        self.assertTrue(icons.ensure(True))
+        self.assertEqual(self.command.read_text(), "desktop icons\n")
+        self.assertEqual(self.installed.read_text(), "first\nfloating 4.6\nlast\n")
+        self.assertFalse(icons.ensure(True))
+
+        self.installed.write_text("incompatible new package file\n")
+        with self.assertRaisesRegex(ValueError, "Cannot apply the desktop integration"):
+            icons.ensure(True)
+        self.assertEqual(self.installed.read_text(), "incompatible new package file\n")
 
     def test_local_edits_and_vendor_takeover(self):
         icons.ensure(True)

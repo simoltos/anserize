@@ -135,7 +135,7 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `desktop.workspaces.dynamic` | User | Boolean | `true` | Permit a swipe beyond the last workspace to create another workspace. |
 | `desktop.touchpad.natural_scroll` | User | Boolean | `false` | Change the direction of two-finger scrolling. |
 | `desktop.touchpad.workspace_swipe` | User | Boolean | `false` | Switch workspaces with a horizontal three-finger swipe. |
-| `desktop.icons.provider` | System | Boolean | `false` | Supply the desktop icon component on Omarchy 4.5.0. |
+| `desktop.icons.provider` | System | Boolean | `false` | Supply the desktop icon component on compatible Omarchy releases. |
 | `desktop.icons.enable` | User | Boolean | `false` | Show desktop icons on floating workspaces when the provider is available. |
 | `desktop.icons.size` | User | `32`, `40`, `56` | `40` | Set the icon size in logical pixels. |
 | `desktop.icons.spacing` | User | `4`, `8`, `16` | `8` | Set the spacing between desktop items in logical pixels. |
@@ -154,7 +154,7 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `agents.NAME.default` | User | Boolean | `false` | Select the account's default agent. |
 | `agents.NAME.install` | User | Boolean | `false` | Install the agent for the account if the executable is missing. |
 
-Set `desktop.icons.provider = true;` in the system profile to install the included component on Omarchy 4.5.0. On a system with native support, Anser uses the installed component. Personal settings control visibility and layout. The shell opens files with their default applications and supports transfers between the desktop and Folio.
+Set `desktop.icons.provider = true;` in the system profile to enable the desktop icon component. Anser supports Omarchy 4.5.0 and uses the same integration for compatible 4.6 patch releases. It validates the integration against the installed files. On a system with native support, Anser uses the installed component. Personal settings control visibility and layout. The shell opens files with their default applications and supports transfers between the desktop and Folio.
 
 With the `"dots"` style, each monitor shows its occupied workspaces and its active workspace. Click the hollow dot to open a new workspace on that monitor. The dot is available when the monitor has a free workspace slot. Click the active indicator to cycle through workspace layouts.
 

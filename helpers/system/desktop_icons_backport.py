@@ -1,4 +1,4 @@
-"""Install the floating desktop contribution on the supported Omarchy 4.5 image."""
+"""Install the floating desktop icons on supported Omarchy releases."""
 
 import fcntl
 import json
@@ -125,7 +125,7 @@ def _reconcile(enabled, apply):
     if patch:
         inventory = subprocess.check_output(["/usr/bin/anser", "_packages", "inventory"], text=True)
         version = json.loads(inventory).get("omarchy", "")
-        if re.fullmatch(r"(?:[0-9]+:)?4\.6\.0-[0-9.]+", version):
+        if re.fullmatch(r"(?:[0-9]+:)?4\.6\.[0-9]+-[0-9.]+", version):
             additions = [chunk for chunk in re.split(r"(?m)(?=^diff --git )", patch)
                          if chunk.startswith("diff --git ") and "\nnew file mode " in chunk]
             patch = "".join(additions) + ASSET.with_name("desktop-icons-4.6.patch").read_text()
