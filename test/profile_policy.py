@@ -11,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "helpers/user"), str(ROOT / "helpers/system")]
 import personal_policy
+from agents import panel_changes
 from manage import write
 
 
@@ -56,3 +57,25 @@ class ProfilePolicy(unittest.TestCase):
             self.assertIn("Exec=omarchy-launch-terminal", target.read_text())
             personal_policy.launcher_entries(self.home, [], True, write)
             self.assertEqual(target.read_text(), original)
+
+    def test_system_panel_option_keeps_working_after_omarchy_renames_the_choices(self):
+        plugin = self.home / "shell/plugins/agents"
+        panel = plugin / "Panel.qml"
+        main = plugin / "Main.qml"
+        check = "  function providerEnabled(id) {\n    return true\n  }\n"
+        for choices in ("addProviders", "signInProviders"):
+            with self.subTest(choices=choices):
+                picker = (f"  readonly property var {choices}: [\n"
+                          '    { providerId: "claude", providerName: "Claude", group: "subscription" },\n'
+                          '    { providerId: "codex", providerName: "Codex", group: "subscription" }\n'
+                          "  ]\n")
+                write(panel, picker)
+                write(main, check)
+                edits = dict(panel_changes(self.home, ["claude"]))
+                self.assertIn('// Anser panel: { providerId: "claude"', edits[panel])
+                self.assertIn('    { providerId: "codex"', edits[panel])
+                self.assertIn('["claude"].includes(id)', edits[main])
+                for path, content in edits.items():
+                    write(path, content)
+                self.assertEqual(list(panel_changes(self.home, ["claude"])), [])
+                self.assertEqual(dict(panel_changes(self.home, [])), {panel: picker, main: check})

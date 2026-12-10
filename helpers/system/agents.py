@@ -78,7 +78,7 @@ def panel_changes(upstream, hidden):
     panel = folder / "Panel.qml"
     main = folder / "Main.qml"
     marker = "// Anser panel: "
-    choices = re.compile(r"(?ms)(^  readonly property var addProviders: \[\n)(.*?)(^  \])")
+    choices = re.compile(r"(?ms)(^  readonly property var (?:addProviders|signInProviders): \[\n)(.*?)(^  \])")
     row = re.compile(r'(?m)^([ \t]*)(?:// Anser panel: )?(\{ providerId: "([^"]+)",[^\n]+)$')
 
     def filter_row(match):
