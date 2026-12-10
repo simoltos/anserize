@@ -422,9 +422,10 @@ def logged(argv):
             for line in log:
                 reboot |= b"SYSTEM REBOOT REQUIRED" in line
                 boot_warning |= line.rstrip() == BOOT_WARNING.encode()
-                if line.startswith((b"Release package transaction:", b"System update:", b"User profile:", b"Error:")):
+                if line.startswith((b"Release package transaction:", b"System update:", b"User profile:",
+                                    b"Package preflight:", b"Cannot apply the Anser desktop rules:", b"Error:")):
                     message = line.decode(errors="replace").strip()
-                    if "Command '[" not in message and not message.endswith(".py failed."):
+                    if not message.partition(": ")[2].startswith("Command '") and not message.endswith(".py failed."):
                         detail = " ".join(message.split())[:300]
         if boot_warning:
             print(f"{BOOT_WARNING} Review {path} before rebooting.", file=sys.stderr)

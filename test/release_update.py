@@ -34,6 +34,23 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertIn(f"Review {state / 'update.log'} before rebooting.", err.getvalue())
 
+    def test_failed_preflight_surfaces_the_desktop_hook_error(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        problem = "Cannot apply the Anser desktop rules: Incompatible desktop icons integration."
+
+        def finish(argv, stdout, stderr):
+            stdout.write((f"{problem}\n"
+                          "Package preflight: Command '(... candidate)' returned non-zero exit status 1.\n"
+                          "Error: Command '[... upgrade]' returned non-zero exit status 1.\n"
+                          "Error: /usr/lib/anser/handle-system.py failed.\n").encode())
+            return subprocess.CompletedProcess(argv, 1)
+
+        with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
+              patch.object(release.subprocess, "run", side_effect=finish), redirect_stderr(io.StringIO()) as err):
+            self.assertEqual(release.logged([]), 1)
+        self.assertIn(problem, err.getvalue())
+        self.assertIn(f"See {state / 'update.log'}", err.getvalue())
+
     def test_btrfs_tuning_keeps_the_same_encrypted_root_and_subvolume(self):
         old = "UUID=abcd / btrfs rw,relatime,compress=zstd:3,subvol=/@ 0 0"
         new = old.replace("relatime,compress=zstd:3", "noatime,compress=zstd:1")
