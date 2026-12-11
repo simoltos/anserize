@@ -7,9 +7,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 import manage
 import preflight
+from transcript import run_recorded
 
 
 STATE = Path("/var/lib/anser")
@@ -87,6 +89,17 @@ def protect(job, before, after):
         raise ValueError("The release transaction conflicts with the profile: " + ", ".join(sorted(removed | added)))
 
 
+def run_candidate(argv):
+    with tempfile.TemporaryFile() as errors:
+        run_recorded(argv, errors, stderr_only=True, stdin=subprocess.DEVNULL).check_returncode()
+        errors.seek(0)
+        for line in errors:
+            # Inspect a copy: pacman can decorate its error prefix on a tty.
+            plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", line)
+            if any(part.startswith(b"error:") for part in plain.splitlines()):
+                raise ValueError("A package hook reported an error during rehearsal.")
+
+
 def prepare(pid, args, targets):
     if PENDING.exists():
         raise ValueError(f"A release transaction still needs verification: {PENDING}")
@@ -111,12 +124,7 @@ def prepare(pid, args, targets):
         # bind-mounted hooks belong only to the caller's mount namespace.
         programs = foreign_executables(targets) if before.keys() & set(targets) else []
         working = loadable(isolated, programs)
-        transaction = subprocess.run([*isolated, PACMAN, "--noconfirm", *args], stdin=subprocess.DEVNULL,
-                                     stderr=subprocess.PIPE, text=True)
-        sys.stderr.write(transaction.stderr)
-        transaction.check_returncode()
-        if any(line.startswith("error:") for line in transaction.stderr.splitlines()):
-            raise ValueError("A package hook reported an error during rehearsal.")
+        run_candidate([*isolated, PACMAN, "--noconfirm", *args])
         broken = working - loadable(isolated, sorted(working))
         if broken:
             raise ValueError("The release transaction broke installed executables: " + ", ".join(sorted(broken)))

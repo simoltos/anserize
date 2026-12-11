@@ -1,6 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
@@ -8,12 +7,14 @@ import select
 import subprocess
 import sys
 import tempfile
+import termios
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "helpers/system"))
 import release_packages
+from transcript import run_recorded
 
 spec = importlib.util.spec_from_file_location("system_release", ROOT / "helpers/system/update.py")
 release = importlib.util.module_from_spec(spec)
@@ -21,86 +22,108 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTest(unittest.TestCase):
+    def worker(self, code, **options):
+        def run(argv, log):
+            return run_recorded([sys.executable, "-c", code], log, **options)
+        self.enterContext(patch.object(release, "run_recorded", side_effect=run))
+
     def test_update_surfaces_the_native_boot_warning(self):
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-
-        def finish(argv, stdout, stderr):
-            stdout.write((release.BOOT_WARNING + "\n").encode())
-            return subprocess.CompletedProcess(argv, 0)
-
+        self.worker(f"print({release.BOOT_WARNING!r})")
         with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
               patch.object(release, "reboot_required", return_value=False),
-              patch.object(release.subprocess, "run", side_effect=finish),
-              tempfile.TemporaryFile(mode="w+") as out, redirect_stdout(out), redirect_stderr(io.StringIO()) as err):
+              tempfile.TemporaryFile(mode="w+") as out, redirect_stdout(out),
+              tempfile.TemporaryFile(mode="w+") as err, redirect_stderr(err)):
             self.assertEqual(release.logged([]), 0)
             out.seek(0)
             self.assertIn(release.BOOT_WARNING, out.read())
-        self.assertIn(f"Review {state / 'update.log'} before rebooting.", err.getvalue())
+            err.seek(0)
+            self.assertIn(f"Review {state / 'update.log'} before rebooting.", err.read())
 
     def test_failed_preflight_surfaces_the_desktop_hook_error(self):
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         problem = "Cannot apply the Anser desktop rules: Incompatible desktop icons integration."
-
-        def finish(argv, stdout, stderr):
-            stdout.write((f"{problem}\n"
-                          "Package preflight: Command '(... candidate)' returned non-zero exit status 1.\n"
-                          "Error: Command '[... upgrade]' returned non-zero exit status 1.\n"
-                          "Error: /usr/lib/anser/handle-system.py failed.\n").encode())
-            return subprocess.CompletedProcess(argv, 1)
-
+        errors = (f"{problem}\nPackage preflight: Command '(... candidate)' returned non-zero exit status 1.\n"
+                  "Error: Command '[... upgrade]' returned non-zero exit status 1.\n"
+                  "Error: /usr/lib/anser/handle-system.py failed.\n")
+        self.worker(f"import sys; sys.stderr.write({errors!r}); sys.exit(23)")
         with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
-              patch.object(release.subprocess, "run", side_effect=finish),
-              tempfile.TemporaryFile(mode="w+") as out, redirect_stdout(out), redirect_stderr(io.StringIO()) as err):
-            self.assertEqual(release.logged([]), 1)
-        self.assertIn(problem, err.getvalue())
-        self.assertIn(f"See {state / 'update.log'}", err.getvalue())
+              tempfile.TemporaryFile(mode="w+") as out, redirect_stdout(out),
+              tempfile.TemporaryFile(mode="w+") as err, redirect_stderr(err)):
+            self.assertEqual(release.logged([]), 23)
+            out.seek(0)
+            self.assertEqual(out.read(), "")
+            err.seek(0)
+            self.assertEqual(err.read(), errors + f"{problem} See {state / 'update.log'}.\n")
 
     def test_update_displays_partial_output_before_the_worker_finishes(self):
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         reader, writer = os.pipe()
         pipe = self.enterContext(os.fdopen(reader, "rb", buffering=0))
         terminal = self.enterContext(os.fdopen(writer, "w"))
-        received = bytearray()
         progress = b"downloading\r50%"
-
-        def finish(argv, stdout, stderr):
-            self.assertEqual(stderr, subprocess.STDOUT)
-            stdout.write(progress)
-            stdout.flush()
-            while progress not in received:
-                self.assertTrue(select.select([pipe], [], [], 3)[0], "progress was buffered until exit")
-                received.extend(pipe.read(4096))
-            self.assertTrue((state / "update.log").read_bytes().endswith(progress))
-            stdout.write(b"\r100%\n")
-            return subprocess.CompletedProcess(argv, 0)
-
+        # The child can finish only after its partial output reaches the caller.
+        self.worker(f"""import os, select
+from pathlib import Path
+assert not os.isatty(1)
+os.write(1, {progress!r})
+assert select.select([{reader}], [], [], 3)[0]
+assert os.read({reader}, 4096) == {progress!r}
+assert Path({str(state / 'update.log')!r}).read_bytes() == {progress!r}
+os.write(2, b'\\r100%\\n')
+""", pass_fds=(reader,))
         with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
               patch.object(release, "reboot_required", return_value=False),
-              patch.object(release.subprocess, "run", side_effect=finish),
-              redirect_stdout(terminal), redirect_stderr(io.StringIO())):
+              redirect_stdout(terminal), redirect_stderr(terminal)):
             self.assertEqual(release.logged([]), 0)
         terminal.close()
-        received.extend(pipe.read())
         transcript = (state / "update.log").read_bytes()
-        self.assertTrue(transcript.endswith(progress + b"\r100%\nUpdate complete.\n"))
-        self.assertEqual(received, transcript)
+        self.assertEqual(transcript, progress + b"\r100%\nUpdate complete.\n")
+        self.assertEqual(progress + pipe.read(), transcript)
+
+    def test_terminal_formatting_and_size_reach_the_child(self):
+        master, slave = os.openpty()
+        screen = self.enterContext(os.fdopen(master, "rb", buffering=0))
+        terminal = self.enterContext(os.fdopen(slave, "w"))
+        termios.tcsetwinsize(slave, (29, 117))
+        raw = b"\x1b[32mfirst\rsecond\x1b[0m\xff\n"
+        command = [sys.executable, "-c", f"""import os
+assert os.isatty(1) and os.ttyname(1) == os.ttyname(2)
+assert os.get_terminal_size(2) == (117, 29)
+os.write(1, {raw[:8]!r})
+os.write(2, {raw[8:]!r})
+"""]
+        with tempfile.TemporaryFile() as log, redirect_stdout(terminal), redirect_stderr(terminal):
+            self.assertEqual(run_recorded(command, log).returncode, 0)
+            log.seek(0)
+            self.assertEqual(log.read(), raw)
+        self.assertTrue(select.select([screen], [], [], 1)[0])
+        self.assertEqual(screen.read(4096), raw.replace(b"\n", b"\r\n"))
 
     def test_closed_output_pipe_keeps_the_log_and_reboot_notice(self):
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         reader, writer = os.pipe()
         os.close(reader)
         terminal = self.enterContext(os.fdopen(writer, "w"))
-
-        def finish(argv, stdout, stderr):
-            stdout.write(b"package work finished")
-            return subprocess.CompletedProcess(argv, 0)
-
+        self.worker("import os; os.write(1, b'package work finished')")
         with (patch.object(release, "STATE", state), patch.object(release.os, "geteuid", return_value=0),
               patch.object(release, "reboot_required", return_value=True),
-              patch.object(release.subprocess, "run", side_effect=finish), redirect_stdout(terminal)):
+              redirect_stdout(terminal), redirect_stderr(terminal)):
             self.assertEqual(release.logged([]), 0)
         transcript = (state / "update.log").read_bytes()
         self.assertTrue(transcript.endswith(b"package work finished\nUpdate complete.\nSYSTEM REBOOT REQUIRED\n"))
+
+    def test_native_pacman_stderr_is_forwarded_and_still_checked(self):
+        error = b"100%\r\x1b[2K\x1b[31merror:\x1b[0m hook failed\n"
+        with (tempfile.TemporaryFile() as out, redirect_stdout(out),
+              tempfile.TemporaryFile() as err, redirect_stderr(err)):
+            release_packages.run_candidate([sys.executable, "-c", "print('error: text from stdout')"])
+            with self.assertRaisesRegex(ValueError, "package hook reported an error"):
+                release_packages.run_candidate([sys.executable, "-c", f"import os; os.write(2, {error!r})"])
+            err.seek(0)
+            self.assertEqual(err.read(), error)
+            out.seek(0)
+            self.assertEqual(out.read(), b"error: text from stdout\n")
 
     def test_btrfs_tuning_keeps_the_same_encrypted_root_and_subvolume(self):
         old = "UUID=abcd / btrfs rw,relatime,compress=zstd:3,subvol=/@ 0 0"

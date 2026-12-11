@@ -126,7 +126,7 @@ def trial_boot(root):
     with image.open("wb") as disk:
         disk.truncate(usage.f_frsize * usage.f_blocks)
     try:
-        run("/usr/bin/mkfs.fat", "-F", "32", image, stdout=subprocess.DEVNULL)
+        run("/usr/bin/mkfs.fat", "-F", "32", image)
         run("/usr/bin/mount", "-t", "vfat", "-o", "loop,nosuid,nodev", image, boot)
         try:
             run("/usr/bin/cp", "-r", "--preserve=timestamps", "--", "/boot/.", boot)
@@ -148,6 +148,9 @@ def sandbox(root, boot, *, network=False):
             "--cap-drop", "ALL"]
     if not network:
         args.append("--unshare-net")
+    for key in ("TERM", "COLORTERM", "NO_COLOR"):
+        if key in os.environ:
+            args.extend(("--setenv", key, os.environ[key]))
     if boot:
         args.extend(("--bind", boot, "/boot"))
     # libalpm changes file ownership, drops download privileges and runs chrooted hooks.
@@ -278,13 +281,13 @@ def trial_root():
         fcntl.flock(lock, fcntl.LOCK_EX)
         if root.exists():
             # A process killed during a previous preflight left a disposable subvolume.
-            run("/usr/bin/btrfs", "subvolume", "delete", "-R", root, stdout=subprocess.DEVNULL)
-        run("/usr/bin/btrfs", "subvolume", "snapshot", "/", root, stdout=subprocess.DEVNULL)
+            run("/usr/bin/btrfs", "subvolume", "delete", "-R", root)
+        run("/usr/bin/btrfs", "subvolume", "snapshot", "/", root)
         try:
             with trial_boot(root) as boot:
                 yield root, boot
         finally:
-            run("/usr/bin/btrfs", "subvolume", "delete", "-R", root, stdout=subprocess.DEVNULL)
+            run("/usr/bin/btrfs", "subvolume", "delete", "-R", root)
 
 
 def check(request):

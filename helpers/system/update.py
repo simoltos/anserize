@@ -18,6 +18,7 @@ import threading
 
 import manage
 import release_packages
+from transcript import forward, run_recorded
 
 STATE = Path("/var/lib/anser")
 JOB = STATE / "update-job.json"
@@ -35,16 +36,22 @@ Target = *
 """
 
 
-def account_command(account, argv, *, path="/usr/bin:/bin", **kwargs):
+def account_command(account, argv, *, path="/usr/bin:/bin", transcript=None, **kwargs):
     runtime = Path("/run/user") / str(account.pw_uid)
     env = {"HOME": account.pw_dir, "USER": account.pw_name, "PATH": path,
            "OMARCHY_PATH": "/usr/share/omarchy", "OMARCHY_UPDATE_UNATTENDED": "1",
            "XDG_RUNTIME_DIR": str(runtime), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus"}
+    for key in ("TERM", "COLORTERM", "NO_COLOR"):
+        if key in os.environ:
+            env[key] = os.environ[key]
     # PAM can reset PATH and XDG_RUNTIME_DIR during runuser. Set them in the
     # account process, after the privilege transition.
-    return subprocess.run(["/usr/bin/runuser", "-u", account.pw_name, "--", "/usr/bin/env",
-                           *(f"{key}={value}" for key, value in env.items()), *argv],
-                          cwd=account.pw_dir, env={"PATH": "/usr/bin:/bin"}, text=True, **kwargs)
+    command = ["/usr/bin/runuser", "-u", account.pw_name, "--", "/usr/bin/env",
+               *(f"{key}={value}" for key, value in env.items()), *argv]
+    options = dict(cwd=account.pw_dir, env={"PATH": "/usr/bin:/bin"}, **kwargs)
+    if transcript is not None:
+        return run_recorded(command, transcript, **options)
+    return subprocess.run(command, text=True, **options)
 
 
 def mount_layout(contents):
@@ -204,8 +211,8 @@ def release_environment(job):
                 # Run it against this release's output once the writer has finished.
                 "omarchy-update-analyze-logs": "exit 0",
                 "omarchy-update-keyring": "exec sudo -n pacman-key --list-keys 40DFB630FF42BCFFB047046CF0134EE680CAC571",
-                "omarchy-update-mise": 'echo "Anser will update tools for each selected account."',
-                "omarchy-update-aur-pkgs": 'echo "Anser will apply the selected AUR policy after the release."',
+                "omarchy-update-mise": "exit 0",
+                "omarchy-update-aur-pkgs": "exit 0",
             }
             disabled = sorted({pkg for pkg, enabled in job["system"]["package_apps"].items() if not enabled}
                               | set(job["packages"]["remove"]))
@@ -250,11 +257,11 @@ def official_release(job):
     admin = owner(next(user for user in job["users"] if user["name"] == job["admin"]))
     release_packages.REJECTED.unlink(missing_ok=True)
     with release_environment(job) as path:
-        # Anser already owns the update transcript and the calling terminal.
-        with (STATE / "update.log").open("rb") as transcript:
-            transcript.seek(0, os.SEEK_END)
+        # Drain the release's own output before handing it to the boot checker.
+        with tempfile.TemporaryFile() as transcript:
             release = account_command(admin, ["env", "OMARCHY_UPDATE_LOGGED=1", "/usr/bin/omarchy-update", "-y"],
-                                      path=path, stdin=subprocess.DEVNULL)
+                                      path=path, stdin=subprocess.DEVNULL, transcript=transcript)
+            transcript.seek(0)
             analyze_release_log(admin, transcript)
             release.check_returncode()
         if release_packages.REJECTED.exists():
@@ -405,26 +412,6 @@ def reboot_required():
     return False
 
 
-def display_log(log, finished, output_fd):
-    # The worker writes directly to the transcript: Omarchy's boot checker
-    # can read it before the worker exits. pread leaves the writer's offset alone.
-    offset = 0
-    while True:
-        done = finished.is_set()
-        chunk = os.pread(log.fileno(), 65536, offset)
-        if chunk:
-            try:
-                offset += os.write(output_fd, chunk)
-            except OSError:
-                # The terminal or downstream pipe closed. The transcript
-                # and the worker's exit status still belong to this update.
-                return
-        elif done:
-            return
-        else:
-            finished.wait(0.1)
-
-
 def update_summary(log, status):
     log.seek(0)
     reboot = False
@@ -462,19 +449,13 @@ def logged(argv):
             fcntl.flock(lock, fcntl.LOCK_EX)
         with tempfile.NamedTemporaryFile(mode="w+b", dir=directory, delete=False) as log:
             os.replace(log.name, path)
-            log.write(b"Reading the selected Anser profiles...\n")
+            proc = run_recorded(["/usr/bin/anser", "_update", *argv], log)
+            end = log.tell()
+            boot_warning, detail = update_summary(log, proc.returncode)
             log.flush()
-            finished = threading.Event()
-            display = threading.Thread(target=display_log, args=(log, finished, sys.stdout.fileno()))
-            display.start()
-            try:
-                proc = subprocess.run(["/usr/bin/anser", "_update", *argv], stdout=log, stderr=subprocess.STDOUT)
-                boot_warning, detail = update_summary(log, proc.returncode)
-                log.flush()
-                os.fsync(log.fileno())
-            finally:
-                finished.set()
-                display.join()
+            os.fsync(log.fileno())
+            log.seek(end)
+            forward(sys.stdout.fileno(), log.read())
         if boot_warning:
             print(f"{BOOT_WARNING} Review {path} before rebooting.", file=sys.stderr)
         if proc.returncode:
@@ -490,5 +471,7 @@ if __name__ == "__main__":
             official_release(json.loads(JOB.read_text()))
         else:
             sys.exit(logged(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"System update: {error}")

@@ -64,7 +64,9 @@ Omarchy runs its release update and migrations in the active system. Its session
 
 Anser reapplies the profiles and checks the declared packages. It checks the configured locale, keyboard settings, stored weather location, mount layout and encrypted devices. Omarchy can change Btrfs compression and access-time settings during a release update.
 
-Anser shows progress in the terminal during the update. It also records the output in `/var/lib/anser/update.log`. Personal updates use `~/.local/state/anser/update.log`. After the update finishes, restart if Anser prints **SYSTEM REBOOT REQUIRED**. After a failure, read the log and repeat the command with the same profiles to resume. An interrupted package write requires verification before Anser can continue. Keep the recovery record until the package database and files agree.
+Anser forwards command output to the terminal during the update and records it in `/var/lib/anser/update.log`. Personal updates use `~/.local/state/anser/update.log`. Commands such as Omarchy and mise can use their terminal colors and progress displays. With redirected output, commands use their normal pipe or file output. For direct libalpm operations, Anser shows download sizes, package operations and hook descriptions from the library.
+
+After the update finishes, restart if Anser prints **SYSTEM REBOOT REQUIRED**. After a failure, read the log and repeat the command with the same profiles to resume. An interrupted package write requires verification before Anser can continue. Keep the recovery record until the package database and files agree.
 
 During a live package transaction, Anser keeps a hard link to its libalpm lock. After an interrupted rehearsal, retry the same command. Anser can release its abandoned lock when the link still identifies it and the previous worker has exited. A different package manager's lock stays under that manager's control. If live writes started, follow the recovery instructions before retrying.
 

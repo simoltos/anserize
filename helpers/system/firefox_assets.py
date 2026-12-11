@@ -32,7 +32,7 @@ def digest(path):
 
 
 def fetch(url, output):
-    subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
+    subprocess.run(["curl", "--fail", "--location",
                     "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "8",
                     "--retry", "1", "--max-time", "120", "--output", output, url], check=True)
 

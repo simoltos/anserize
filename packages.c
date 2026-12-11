@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <inttypes.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define CONFIG "/etc/pacman.conf"
@@ -33,6 +35,8 @@ struct transaction {
     bool commit_failed;
     json_object *live_plan;
     bool journaled;
+    bool show_events;
+    time_t progress_second;
     const char *staged_catalogs;
     const char *active_catalogs;
 };
@@ -194,6 +198,51 @@ static void event(void *ctx, alpm_event_t *event)
     }
     if (event->type == ALPM_EVENT_SCRIPTLET_INFO)
         fputs(event->scriptlet_info.line, stderr);
+    if (!worker->show_events)
+        return;
+    if (event->type == ALPM_EVENT_HOOK_RUN_START) {
+        const alpm_event_hook_run_t *hook = &event->hook_run;
+        fprintf(stderr, "(%zu/%zu) %s\n", hook->position, hook->total, hook->desc ? hook->desc : hook->name);
+    } else if (event->type == ALPM_EVENT_PACKAGE_OPERATION_START) {
+        const alpm_event_package_operation_t *op = &event->package_operation;
+        const char *verb;
+        switch (op->operation) {
+            case ALPM_PACKAGE_INSTALL: verb = "Installing"; break;
+            case ALPM_PACKAGE_UPGRADE: verb = "Upgrading"; break;
+            case ALPM_PACKAGE_REINSTALL: verb = "Reinstalling"; break;
+            case ALPM_PACKAGE_DOWNGRADE: verb = "Downgrading"; break;
+            case ALPM_PACKAGE_REMOVE: verb = "Removing"; break;
+            default: return;
+        }
+        alpm_pkg_t *pkg = op->newpkg ? op->newpkg : op->oldpkg;
+        fprintf(stderr, "%s %s %s\n", verb, alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg));
+    }
+}
+
+static void download(void *ctx, const char *filename, alpm_download_event_type_t event, void *data)
+{
+    struct transaction *worker = ctx;
+    if (event == ALPM_DOWNLOAD_INIT) {
+        fprintf(stderr, "Retrieving %s\n", filename);
+    } else if (event == ALPM_DOWNLOAD_PROGRESS) {
+        const alpm_download_event_progress_t *progress = data;
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0 && worker->progress_second != now.tv_sec) {
+            fprintf(stderr, "%s: %" PRIdMAX " bytes", filename, (intmax_t)progress->downloaded);
+            if (progress->total > 0)
+                fprintf(stderr, " of %" PRIdMAX, (intmax_t)progress->total);
+            fputc('\n', stderr);
+            worker->progress_second = now.tv_sec;
+        }
+    } else if (event == ALPM_DOWNLOAD_RETRY) {
+        fprintf(stderr, "Retrying %s\n", filename);
+    } else if (event == ALPM_DOWNLOAD_COMPLETED) {
+        const alpm_download_event_completed_t *result = data;
+        if (!result->result)
+            fprintf(stderr, "Retrieved %s (%" PRIdMAX " bytes)\n", filename, (intmax_t)result->total);
+        else if (result->result == 1)
+            fprintf(stderr, "%s is up to date\n", filename);
+    }
 }
 
 static void question(void *ctx, alpm_question_t *question)
@@ -238,6 +287,8 @@ static alpm_handle_t *open_database(struct package_config settings, const char *
     transaction->options = options;
     check_alpm(handle, alpm_option_set_logcb(handle, log_message, transaction), "Set package logger");
     check_alpm(handle, alpm_option_set_eventcb(handle, event, transaction), "Set package event handler");
+    if (transaction->show_events)
+        check_alpm(handle, alpm_option_set_dlcb(handle, download, transaction), "Set download callback");
     check_alpm(handle, alpm_option_set_questioncb(handle, question, transaction), "Set package policy");
     if (option(options, "XferCommand"))
         fatal("The configured external package downloader is unsupported.");
@@ -885,7 +936,8 @@ static enum result apply_staged_catalogs(struct package_config settings, json_ob
         if (unshare(CLONE_NEWNS) < 0 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0 ||
             mount(staged, current, NULL, MS_BIND, NULL) < 0)
             system_error("Cannot use the verified package catalogs at", current);
-        struct transaction worker = {.staged_catalogs = staged, .active_catalogs = current};
+        struct transaction worker = {.staged_catalogs = staged, .active_catalogs = current,
+                                     .show_events = get(packages, "update") != NULL};
         alpm_handle_t *handle = open_database(settings, settings.dbpath, true, &worker);
         enum result result = transact(&worker, packages, true, true, NULL);
         alpm_release(handle);
@@ -924,7 +976,7 @@ static enum result refresh_and_align(struct package_config settings, json_object
                 system_error("Cannot reference", source);
         }
     }
-    struct transaction trial = {0};
+    struct transaction trial = {.show_events = get(packages, "update") != NULL};
     alpm_handle_t *handle = open_database(settings, work, true, &trial);
     bool valid = refresh_catalogs(handle, settings, staged);
     alpm_release(handle);
@@ -997,7 +1049,8 @@ int package_command(int argc, char **argv)
         if (!json_object_is_type(packages, json_type_object) || !json_object_is_type(plan, json_type_object))
             fatal("Invalid trial package request.");
         struct package_config settings = read_config(CONFIG);
-        struct transaction worker = {.mode = !strcmp(action, "fetch") ? FETCH : CANDIDATE};
+        struct transaction worker = {.mode = !strcmp(action, "fetch") ? FETCH : CANDIDATE,
+                                     .show_events = get(packages, "update") != NULL};
         alpm_handle_t *handle = open_database(settings, settings.dbpath, true, &worker);
         bool full = json_object_get_boolean(get(request, "full"));
         enum result result = transact(&worker, packages, full, true, plan);
