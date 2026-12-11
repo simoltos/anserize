@@ -398,6 +398,56 @@ class PackageRecovery(unittest.TestCase):
         self.call("anser", "retry")
         self.assertIn("lab-panel", self.inventory())
 
+    def interrupt_rehearsal(self, signal_name):
+        helper = self.root / "usr/lib/anser/preflight.py"
+        original = helper.read_bytes()
+        try:
+            helper.write_text('#!/usr/bin/python3 -BI\nimport os, signal, sys\n'
+                              'if __name__ == "__main__":\n'
+                              '    print("Interrupting the lock owner", file=sys.stderr, flush=True)\n'
+                              f'    os.kill(os.getppid(), signal.SIG{signal_name})\n'
+                              '    sys.exit(1)\n')
+            result = self.install("lab-extra", ok=False)
+            self.assertIn("Interrupting the lock owner", result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+        finally:
+            helper.write_bytes(original)
+        self.assertNotIn("lab-extra", self.inventory())
+
+    def test_interrupted_rehearsal_releases_its_package_lock(self):
+        self.interrupt_rehearsal("INT")
+        self.assertFalse((self.database / "db.lck").exists())
+        self.assertFalse((self.database / ".anser-db.lck").exists())
+        self.call("anser", "retry")
+        self.assertIn("lab-extra", self.inventory())
+
+    def test_retry_recovers_only_the_proven_abandoned_lock(self):
+        self.interrupt_rehearsal("KILL")
+        lock = self.database / "db.lck"
+        owned = self.database / ".anser-db.lck"
+        self.assertTrue(lock.samefile(owned))
+        recovery = self.state / "interrupted-transaction.json"
+        recovery.write_text("{}")
+        self.assertNotEqual(self.call("anser", "retry", ok=False).returncode, 0)
+        self.assertTrue(lock.samefile(owned))
+        recovery.unlink()
+        result = self.call("anser", "retry")
+        self.assertIn("Released the abandoned Anser lock", result.stderr)
+        self.assertFalse(lock.exists())
+        self.assertFalse(owned.exists())
+        self.assertIn("lab-extra", self.inventory())
+
+    def test_retry_preserves_replacement_pacman_lock(self):
+        self.interrupt_rehearsal("KILL")
+        lock = self.database / "db.lck"
+        lock.unlink()
+        with self.locked():
+            inode = lock.stat().st_ino
+            self.assertNotEqual(self.call("anser", "retry", ok=False).returncode, 0)
+            self.assertEqual(lock.stat().st_ino, inode)
+        self.call("anser", "retry")
+        self.assertIn("lab-extra", self.inventory())
+
     def test_interruption_after_commit_and_concurrent_writers(self):
         # A read-only profile directory makes publication fail after the real package commit.
         p = self.install("lab-extra", ok=False, options=("--ro-bind", self.profile.parent, "/etc/anser"))

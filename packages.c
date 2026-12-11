@@ -6,14 +6,17 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #define CONFIG "/etc/pacman.conf"
 #define RECOVERY "/var/lib/anser/interrupted-transaction.json"
+#define OWNED_LOCK ".anser-db.lck"
 
 struct package_config {
     json_object *sections;
@@ -184,7 +187,8 @@ static void event(void *ctx, alpm_event_t *event)
        execution errors once libalpm starts hooks or file changes. */
     if (event->type == ALPM_EVENT_TRANSACTION_START || event->type == ALPM_EVENT_HOOK_START)
         worker->committing = true;
-    if (event->type == ALPM_EVENT_TRANSACTION_START && worker->live_plan && !worker->journaled) {
+    if ((event->type == ALPM_EVENT_TRANSACTION_START || event->type == ALPM_EVENT_HOOK_RUN_START)
+            && worker->live_plan && !worker->journaled) {
         write_atomic(RECOVERY, json_object_to_json_string_ext(worker->live_plan, JSON_C_TO_STRING_PLAIN));
         worker->journaled = true;
     }
@@ -372,12 +376,66 @@ static bool contains(json_object *items, const char *name)
     return false;
 }
 
+static volatile sig_atomic_t cancelled;
+static const int stop_signals[] = {SIGHUP, SIGINT, SIGTERM};
+
+static void cancel_transaction(int signo)
+{
+    cancelled = signo;
+}
+
+static void watch_transaction_signals(void)
+{
+    struct sigaction action = {.sa_handler = cancel_transaction, .sa_flags = SA_RESTART};
+    sigemptyset(&action.sa_mask);
+    for (size_t i = 0; i < sizeof stop_signals / sizeof *stop_signals; i++)
+        if (sigaction(stop_signals[i], &action, NULL) < 0)
+            system_error("Cannot protect package transaction", "signal handler");
+}
+
+/* The directory flock serializes Anser owners and dies with the worker.
+   The hard link pins the exact inode even across a crash or a reboot. */
+static int guard_database(alpm_handle_t *handle)
+{
+    const char *path = alpm_option_get_dbpath(handle);
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0)
+        system_error("Cannot open", path);
+    for (unsigned attempt = 0; flock(dir, LOCK_EX | LOCK_NB) < 0; attempt++) {
+        if (errno != EWOULDBLOCK || attempt == 5 || cancelled)
+            system_error("Cannot acquire the Anser transaction guard at", path);
+        usleep(100000U << attempt);
+    }
+    if (regular(RECOVERY, NULL))
+        fatal("A live package transaction was interrupted. Verify the recovery record at %s.", RECOVERY);
+    struct stat owned, current;
+    if (fstatat(dir, OWNED_LOCK, &owned, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISREG(owned.st_mode) || owned.st_uid != 0)
+            fatal("Unexpected Anser lock record in %s.", path);
+        const char *lock = alpm_option_get_lockfile(handle);
+        if (lstat(lock, &current) == 0) {
+            if (current.st_dev == owned.st_dev && current.st_ino == owned.st_ino) {
+                if (unlink(lock) < 0)
+                    system_error("Cannot release abandoned Anser lock", lock);
+                fprintf(stderr, "Released the abandoned Anser lock at %s.\n", lock);
+            }
+        } else if (errno != ENOENT) {
+            system_error("Cannot inspect", lock);
+        }
+        if (unlinkat(dir, OWNED_LOCK, 0) < 0)
+            system_error("Cannot clear the Anser lock record in", path);
+    } else if (errno != ENOENT) {
+        system_error("Cannot inspect the Anser lock record in", path);
+    }
+    return dir;
+}
+
 static int lock_transaction(alpm_handle_t *handle, int flags)
 {
     for (unsigned attempt = 0;; attempt++) {
         if (alpm_trans_init(handle, flags) == 0)
             return 0;
-        if (alpm_errno(handle) != ALPM_ERR_HANDLE_LOCK || attempt == 5)
+        if (alpm_errno(handle) != ALPM_ERR_HANDLE_LOCK || attempt == 5 || cancelled)
             return -1;
         usleep(100000U << attempt);
     }
@@ -510,21 +568,31 @@ static enum result transact(struct transaction *worker, json_object *packages, b
     int flags = count(pinned) ? 0 : ALPM_TRANS_FLAG_NEEDED;
     if (worker->mode == FETCH)
         flags |= ALPM_TRANS_FLAG_DOWNLOADONLY;
+    int guard = -1;
+    if (cancelled)
+        return STOP;
+    if (worker->mode == LIVE)
+        guard = guard_database(handle);
+    enum result result = STOP;
     if (lock_transaction(handle, flags) < 0) {
         report_transaction_error(alpm_errno(handle), NULL);
-        return STOP;
+        goto unlock_guard;
     }
-    enum result result = STOP;
+    if (guard >= 0 && linkat(AT_FDCWD, alpm_option_get_lockfile(handle), guard, OWNED_LOCK, 0) < 0) {
+        int err = errno;
+        check_alpm(handle, alpm_trans_release(handle), "Release the package database");
+        errno = err;
+        system_error("Cannot record the Anser lock in", alpm_option_get_dbpath(handle));
+    }
+    if (guard >= 0 && fsync(guard) < 0)
+        system_error("Cannot sync the Anser lock record in", alpm_option_get_dbpath(handle));
     json_object *plan = NULL;
     bool files_started = false;
     alpm_errno_t error = ALPM_ERR_OK;
     alpm_list_t *details = NULL;
     bool boot = false, upgrading = false;
-    if (worker->mode == LIVE && regular(RECOVERY, NULL)) {
-        fprintf(stderr, "A live package transaction was interrupted. Its plan is in %s. "
-                "Restore the pre-transaction snapshot or verify the repair before clearing this record.\n", RECOVERY);
+    if (cancelled)
         goto done;
-    }
 
     for (size_t i = 0; i < count(removed); i++) {
         const char *name = json_object_get_string(json_object_array_get_idx(removed, i));
@@ -618,6 +686,8 @@ static enum result transact(struct transaction *worker, json_object *packages, b
             result = RETRY;
             goto done;
         }
+        if (cancelled)
+            goto done;
         if (worker->mode == LIVE &&
             !run_system("/usr/bin/omarchy", (char *const[]){"omarchy", "snapshot", "create", NULL})) {
             fputs("Cannot create the pre-transaction system snapshot.\n", stderr);
@@ -627,6 +697,8 @@ static enum result transact(struct transaction *worker, json_object *packages, b
             result = SUCCESS;
             goto done;
         }
+        if (cancelled)
+            goto done;
         worker->commit_failed = false;
         worker->committing = false;
         worker->live_plan = worker->mode == LIVE ? plan : NULL;
@@ -723,6 +795,16 @@ done:
     worker->live_plan = NULL;
     json_object_put(plan);
     check_alpm(handle, alpm_trans_release(handle), "Release the package database");
+    if (guard >= 0 && unlinkat(guard, OWNED_LOCK, 0) < 0)
+        system_error("Cannot release the Anser lock record in", alpm_option_get_dbpath(handle));
+unlock_guard:
+    if (guard >= 0) {
+        close(guard);
+        if (cancelled) {
+            fprintf(stderr, "Package transaction interrupted by signal %d.\n", (int)cancelled);
+            result = STOP;
+        }
+    }
     return result;
 }
 
@@ -742,6 +824,8 @@ static void rotate_mirrors(alpm_handle_t *handle)
 static bool refresh_catalogs(alpm_handle_t *handle, struct package_config settings, const char *staged)
 {
     json_object_object_foreach(settings.sections, name, repo) {
+        if (cancelled)
+            return false;
         if (!strcmp(name, "options"))
             continue;
         alpm_db_t *db = NULL;
@@ -845,20 +929,22 @@ static enum result refresh_and_align(struct package_config settings, json_object
     bool valid = refresh_catalogs(handle, settings, staged);
     alpm_release(handle);
     enum result result = STOP;
-    if (valid) {
+    if (valid && !cancelled) {
         if (mkdir(current, 0755) < 0 && errno != EEXIST)
             system_error("Cannot create", current);
         result = apply_staged_catalogs(settings, packages, staged, current);
     }
     if (nftw(work, delete_work_file, 16, FTW_DEPTH | FTW_PHYS) < 0)
         fprintf(stderr, "Cannot remove temporary package catalogs in %s.\n", work);
-    return result;
+    return cancelled ? STOP : result;
 }
 
 int reconcile_packages(json_object *packages, const char *config, bool refresh, bool image)
 {
     if (geteuid())
         fatal("Package changes require root privileges.");
+    if (!image)
+        watch_transaction_signals();
     struct package_config settings = read_config(config ? config : CONFIG);
     struct transaction worker = {.mode = image ? IMAGE : LIVE};
     alpm_handle_t *handle = open_database(settings, settings.dbpath, true, &worker);
@@ -894,6 +980,7 @@ int package_command(int argc, char **argv)
     const char *action = argc > 0 ? argv[0] : "";
     if (!strcmp(action, "upgrade") && argc == 1) {
         if (geteuid()) fatal("System updates require root privileges.");
+        watch_transaction_signals();
         json_object *packages = parse_json(read_stream(stdin, "system update"));
         if (!get(packages, "update")) fatal("Missing system update context.");
         struct package_config config = read_config(CONFIG);

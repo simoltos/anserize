@@ -52,6 +52,7 @@ def prepare(root, request):
     # libalpm holds the original lock until the trial and the live commit finish.
     # Only the copy of the lock may be removed.
     (dest / "db.lck").unlink(missing_ok=True)
+    (dest / ".anser-db.lck").unlink(missing_ok=True)
     for name in ("local", "sync"):
         directory = db / name
         if not directory.is_dir():
