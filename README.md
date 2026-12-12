@@ -1,6 +1,6 @@
 # Anserize
 
-Anser applies system and personal profiles to an installed Omarchy system. It uses libalpm for package transactions. Anserize can also prepare an Omarchy 4.5.0 x86_64 installation image with the same system profile.
+Anser applies system and personal profiles to an installed Omarchy system. It uses libalpm for package transactions. Anserize can also prepare an Omarchy x86_64 installation image with the same system profile.
 
 ## Install on Omarchy
 
@@ -94,16 +94,18 @@ If a write to the live system is interrupted, Anser retains the plan in `/var/li
 
 ## Prepare an ISO
 
-Use the system profile in the project directory. The personal profile is distributed as a template. The ISO builder requires Linux x86_64, access to `/dev/kvm`, and the build tools listed above. It also requires QEMU x86_64 with 9p, `7z`, `zstd`, `xorriso`, `unsquashfs`, `gpgv`, `curl`, GNU tar and GNU Coreutils. Both Python tools also search `.local/tools/bin/`.
+Use the system profile in the project directory. The ISO builder requires Linux x86_64, access to `/dev/kvm`, and the build tools listed above. It also requires QEMU x86_64 with 9p, `7z`, `zstd`, `xorriso`, `unsquashfs`, `gpgv`, `curl`, GNU tar and GNU Coreutils. Omarchy 4.6.1 also uses `mksquashfs` and `btrfstune`. Both Python tools also search `.local/tools/bin/`.
 
 ```sh
 ./iso.py list
-./anserize.py omarchy-4.5.0-x86.iso
+./anserize.py omarchy-4.6.1-x86.iso --rebrand --activate-user-profile
 ```
 
 You can put the original ISO and its detached signature in `iso/` before running the builder. Otherwise, Anserize downloads the required original when it needs to rebuild. It verifies its checksum and signature. It keeps a separate cache of packages and uses temporary files for the source image.
 
-Anserize publishes `iso/omarchy-4.5.0-x86-anserized.iso` and its SHA-256 file after verification. A successful build replaces the previous ISO. Run the same command after changing the system profile. Add `--rebrand` to change the installer artwork. This option also requires Pillow and `bsdtar`. To delete the active ISO and its sidecars, use `./iso.py delete NAME.iso` with its exact name.
+With `--activate-user-profile`, each new account receives its own copy of `user.profile.asr` at `~/.config/anser/profile.asr`. Omarchy applies it as that user during account setup. The builder includes the declared Firefox extensions and mise agents for offline setup. Omit the option to distribute the personal profile as a template for manual use.
+
+Anserize publishes `iso/omarchy-4.6.1-x86-anserized.iso` and its SHA-256 file after verification. Use the same command to replace an older project ISO or rebuild after editing a profile. The builder also accepts the pinned 4.5.0 x86_64 release. The optional `--rebrand` applies Anser artwork to the installer and requires Pillow and `bsdtar`. To delete the active ISO and its sidecars, use `./iso.py delete NAME.iso` with its exact name.
 
 ## Test in a VM
 

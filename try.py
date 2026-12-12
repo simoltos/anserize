@@ -451,7 +451,7 @@ def trial(name, temp, iso_lock, guest_action=None):
         desktop(target, target, temp, firmware()[0], iso_lock)
         return
 
-    path = PROJECT / "iso" / name
+    path = iso.DIRECTORY / name
     with os.fdopen(
         os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
     ) as image:

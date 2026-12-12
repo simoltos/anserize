@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 import uuid
 
-from agent_install import present
+from agent_install import ASSETS as AGENT_ASSETS, present, restore
 from files import file_defaults, set_entries, user_file
 from defaults import set_defaults
 
@@ -239,7 +239,12 @@ def mise_policy(home, policy, apply, write):
         if result.returncode:
             print(f"Install Codex {version}")
             if apply:
-                subprocess.run(["mise","install",f"codex@{version}"], cwd=home, check=True)
+                manifest = AGENT_ASSETS / "codex/seed.json"
+                seed = json.loads(manifest.read_text()) if manifest.is_file() else {}
+                if seed.get("version") == version:
+                    restore(home, "codex", seed)
+                else:
+                    subprocess.run(["mise","install",f"codex@{version}"], cwd=home, check=True)
 
 
 def reconcile(plan, home, upstream, apply, write):

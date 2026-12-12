@@ -9,6 +9,7 @@ apps {
     exclude_schemes = ["mailto"];
   }
   chromium.enable = false;
+  google_chrome.enable = false;
   evince.enable = false;
   papers.enable = false;
   pi.enable = false;

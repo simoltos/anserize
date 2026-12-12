@@ -281,8 +281,8 @@ int main(int argc, char **argv)
         execv(argv[1], argv + 1);
         system_error("Cannot start", argv[1]);
     }
-    if (argc == 2 && !strcmp(argv[1], "_user-plan"))
-        return personal_profile("_user-plan", NULL);
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "_user-plan"))
+        return personal_profile("_user-plan", argc == 3 ? argv[2] : NULL);
     if (argc >= 2 && !strcmp(argv[1], "_packages"))
         return package_command(argc - 2, argv + 2);
     if (argc == 3 && !strcmp(argv[1], "_split")) {

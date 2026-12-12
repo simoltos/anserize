@@ -16,7 +16,7 @@ import tempfile
 ASSETS = Path("/usr/share/anser/agents")
 CACHE = Path("/mnt/anserize-cache/agents")
 BUILD = Path("/mnt/anserize-input")
-RELEASES = {"codex": "openai-codex", "claude": "anthropics-claude-code"}
+RELEASES = {"codex": "openai-codex", "claude": "anthropics-claude-code", "pi": "earendil-works-pi"}
 
 
 def digest(path):
@@ -34,17 +34,21 @@ def seed_path(directory, name, record):
     return directory / f"{name}-{version}-{checksum}.tar.gz"
 
 
+def release_lookup(name, filename):
+    repo = RELEASES[name]
+    return (re.fullmatch(r"[a-z0-9-]+\.msgpack\.z", filename)
+            and (f"-{repo}-latest-" in filename or (filename.startswith(repo + "-") and "-all-releases-" in filename)))
+
+
 def lookup_files(root, name, record):
     # These are public release responses from the asset's clean mise home.
     # A wrapper with auto_update can request the release before it runs a local binary.
     files = record.get("lookup")
-    if not isinstance(files, dict) or not files:
+    if not isinstance(files, dict) or (not files and record.get("requested") != record.get("version")):
         raise ValueError(f"The cached {name} release information is missing.")
     for relative, checksum in files.items():
         path = Path(relative)
-        if (len(path.parts) != 2 or path.parts[0] != "github" or
-                not re.fullmatch(r"[a-z0-9-]+\.msgpack\.z", path.name) or
-                f"-{RELEASES[name]}-latest-" not in path.name):
+        if len(path.parts) != 2 or path.parts[0] != "github" or not release_lookup(name, path.name):
             raise ValueError(f"Invalid cached release information for {name}: {relative}")
         source = root / path
         if digest(source) != checksum:
@@ -65,7 +69,7 @@ def mise(home, *args, offline=False, extra=None, **options):
     return subprocess.run(["mise", *args], cwd=home, env=env, text=True, **options)
 
 
-def download_seed(directory, name):
+def download_seed(directory, name, version_request, minimum_age):
     # Use a new home so that the archive contains only files from the tool.
     account = pwd.getpwnam("nobody")
     options = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=(),
@@ -73,6 +77,15 @@ def download_seed(directory, name):
     with tempfile.TemporaryDirectory(prefix="anser-mise-") as work:
         home = Path(work)
         os.chown(home, account.pw_uid, account.pw_gid)
+        if version_request != "latest" or minimum_age:
+            config = home / ".config/mise/config.toml"
+            config.parent.mkdir(parents=True)
+            text = f"[tools.{name}]\nversion = {json.dumps(version_request)}\n"
+            if minimum_age:
+                text += f"minimum_release_age = {json.dumps(minimum_age)}\n"
+            config.write_text(text)
+            for path in (config, config.parent, config.parent.parent):
+                os.chown(path, account.pw_uid, account.pw_gid)
         mise(home, "install", name, check=True, **options)
         result = mise(home, "ls", "--installed", "--json", name, offline=True,
                       capture_output=True, check=True, **options)
@@ -89,13 +102,16 @@ def download_seed(directory, name):
             with tarfile.open(archive, "w:gz", compresslevel=3) as package:
                 for entry in sorted(prefix.iterdir()):
                     package.add(entry, arcname=entry.name)
-            record = {"version": version, "sha256": digest(archive)}
-            result = mise(home, "latest", name, capture_output=True, check=True, **options)
-            if result.stdout.strip() != version:
-                raise ValueError(f"The latest {name} release changed during preparation. Try again.")
+            record = {"version": version, "sha256": digest(archive), "requested": version_request}
+            if version_request == "latest":
+                latest = mise(home, "latest", name, capture_output=True, check=True, **options)
+                if minimum_age in ("", "0s") and latest.stdout.strip() != version:
+                    raise ValueError(f"The latest {name} release changed during preparation. Try again.")
+            elif version != version_request:
+                raise ValueError(f"Expected {name} {version_request}, got {version}.")
             record["lookup"] = {}
             public = home / ".cache/mise/github"
-            for entry in sorted(public.glob(f"*-{RELEASES[name]}-latest-*.msgpack.z")):
+            for entry in sorted(p for p in public.glob("*.msgpack.z") if release_lookup(name, p.name)):
                 relative = Path("github") / entry.name
                 target = directory / "lookup" / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -103,7 +119,7 @@ def download_seed(directory, name):
                 shutil.copyfile(entry, staged)
                 staged.replace(target)
                 record["lookup"][str(relative)] = digest(target)
-            if not record["lookup"]:
+            if version_request == "latest" and not record["lookup"]:
                 raise ValueError(f"mise did not cache the latest release information for {name}.")
             archive.replace(seed_path(directory, name, record))
             manifest = Path(out) / "seed.json"
@@ -112,13 +128,19 @@ def download_seed(directory, name):
     return record
 
 
-def prepare(names):
+def prepare(names, codex_policy):
     if not BUILD.is_mount():
         return
-    for name in names:
-        directory = CACHE / name
+    requested = set(names)
+    if codex_policy.get("version", "latest") != "latest":
+        requested.add("codex")
+    for name in sorted(requested):
+        policy = codex_policy if name == "codex" else {}
+        version = policy.get("version", "latest")
+        age = policy.get("minimum_release_age", "")
+        directory = CACHE / name / (version + "-" + (age or "default"))
         manifest = directory / "seed.json"
-        record = json.loads(manifest.read_text()) if manifest.is_file() else download_seed(directory, name)
+        record = json.loads(manifest.read_text()) if manifest.is_file() else download_seed(directory, name, version, age)
         source = seed_path(directory, name, record)
         if digest(source) != record["sha256"]:
             raise ValueError(f"The cached {name} archive failed its SHA-256 check: {source}")

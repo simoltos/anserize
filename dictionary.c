@@ -33,6 +33,7 @@ static const struct application apps[] = {
     {"folio", "folio", "folio.desktop", false, 0, ROLE(FILE_MANAGER)},
     {"foot", "foot", "foot.desktop", true, ROLE(TERMINAL), ROLE(TERMINAL)},
     {"ghostty", "ghostty", "com.mitchellh.ghostty.desktop", false, 0, ROLE(TERMINAL)},
+    {"google_chrome", "google-chrome", "google-chrome.desktop", false, 0, ROLE(BROWSER) | ROLE(PDF)},
     {"moonlight", "moonlight-qt", "com.moonlight_stream.Moonlight.desktop", true, 0, 0},
     {"nautilus", "nautilus", "org.gnome.Nautilus.desktop", true, ROLE(FILE_MANAGER), ROLE(FILE_MANAGER)},
     {"neovim", "neovim", "nvim.desktop", true, ROLE(EDITOR), ROLE(EDITOR) | ROLE(MARKDOWN)},
@@ -532,7 +533,7 @@ json_object *make_plan(json_object *overrides, const char *source)
         bool enabled = app_enabled(all, app->name);
         const char *enabled_key = app_key(app, "enable");
         /* These apps joined the distribution in 4.6. An omitted setting follows the installed release. */
-        if ((!strcmp(app->name, "pi") || !strcmp(app->name, "fantasi") || !strcmp(app->name, "flowtunes")) && !assigned_line(overrides, enabled_key))
+        if (match_word("pi fantasi flowtunes google_chrome", app->name) && !assigned_line(overrides, enabled_key))
             continue;
         assign(plan, "package_apps", app->package, get(all, enabled_key));
         if (enabled && (!app->present || assigned_line(overrides, enabled_key)))

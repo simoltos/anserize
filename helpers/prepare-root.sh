@@ -9,6 +9,9 @@ mountpoint -q /run/anserize-input
 test -b "$disk"
 mkdir -p "$root"
 mount -o subvol=omarchy-root,compress-force=zstd:15 "$disk" "$root"
+if [[ -f /run/archiso/bootmnt/arch/x86_64/omarchy-root.sfs ]]; then
+  btrfs filesystem resize max "$root"
+fi
 test -d "$root/var/lib/pacman/local"
 mkdir "$root"/mnt/anserize-{input,tmp,cache}
 mount --bind /run/anserize-input "$root/mnt/anserize-input"
@@ -38,6 +41,15 @@ tar -xf /run/anserize-input/runtime.tar -C "$root"
 install -d -m755 "$root/etc/anser" "$root/var/lib/anser"
 install -m644 /run/anserize-input/root.profile.asr "$root/etc/anser/profile.asr"
 arch-chroot -r "$root" /usr/bin/env ANSERIZE_CHANNEL="$ANSERIZE_CHANNEL" /usr/bin/anser apply --system
+# The stock UKI contains the original unlock screen. With Anser branding, let
+# the installer generate the boot image from the new artwork on the target.
+prebuilt=$root/var/lib/omarchy-iso/prebuilt-uki.efi
+if [[ -f $prebuilt ]] && jq -e '.branding.desktop == true' "$root/var/lib/anser/desktop.json" >/dev/null; then
+  unlink "$prebuilt"
+fi
+if [[ -f /run/anserize-input/prepare-image-user.py ]]; then
+  arch-chroot -r "$root" /usr/bin/python3 -BI /mnt/anserize-input/prepare-image-user.py
+fi
 arch-chroot -r "$root" sha256sum /usr/bin/anser /etc/anser/profile.asr
 restore_dns
 trap - EXIT

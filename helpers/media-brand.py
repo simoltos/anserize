@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -BE
-"""Extend the installed artwork to the Omarchy 4.5 x86_64 installation medium."""
+"""Extend the installed artwork to the Omarchy x86_64 installation medium."""
 
 from pathlib import Path
 import re

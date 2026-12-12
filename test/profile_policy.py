@@ -20,6 +20,23 @@ class ProfilePolicy(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(redirect_stdout(io.StringIO()))
 
+    def test_exact_codex_release_uses_only_a_matching_image_seed(self):
+        assets = self.home / "assets"
+        manifest = assets / "codex/seed.json"
+        policy = {"version": "0.172.0"}
+        write(manifest, json.dumps(policy))
+        with (patch.object(personal_policy, "AGENT_ASSETS", assets),
+              patch.object(personal_policy, "restore") as restore,
+              patch.object(personal_policy.subprocess, "run") as mise):
+            mise.return_value.returncode = 1
+            personal_policy.mise_policy(self.home, policy, True, write)
+            restore.assert_called_once_with(self.home, "codex", policy)
+            self.assertFalse(any(call.args[0][:2] == ["mise", "install"] for call in mise.call_args_list))
+            write(manifest, '{"version":"0.171.0"}')
+            personal_policy.mise_policy(self.home, policy, True, write)
+            mise.assert_called_with(["mise", "install", "codex@0.172.0"], cwd=self.home, check=True)
+            self.assertEqual(restore.call_count, 1)
+
     def test_existing_mise_override_keeps_its_other_options(self):
         target = self.home / ".config/mise/config.override.toml"
         original = {"version": "latest", "lazy": True}

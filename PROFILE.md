@@ -63,6 +63,7 @@ Anser resolves dependencies through libalpm. Only explicit requests enter the pr
 | `folio` | `false` | `[]` | `file_manager` |
 | `foot` | `true` | `["terminal"]` | `terminal` |
 | `ghostty` | `false` | `[]` | `terminal` |
+| `google_chrome` | Follows the Omarchy release | `[]` | `browser`, `pdf` |
 | `moonlight` | `true` | — | — |
 | `nautilus` | `true` | `["file_manager"]` | `file_manager` |
 | `neovim` | `true` | `["editor"]` | `editor`, `markdown` |
@@ -77,7 +78,7 @@ The `browser` role handles HTTP links, HTTPS links, and HTML files. The `termina
 
 Assign a role to one application in the personal profile. An explicit assignment takes priority over an inherited role. An empty list releases all roles for that application. Disabling an application releases its inherited roles. Folio and Nautilus use the same file manager service. To enable Folio, set `apps.nautilus.enable = false;` in the same profile.
 
-Enable Firefox in the system profile. Set its roles in the personal profile.
+Enable Firefox in the system profile. Set `apps.chromium.enable = false;` and `apps.google_chrome.enable = false;` there to exclude both browser packages. Set Firefox's roles in the personal profile.
 
 ```text
 apps.firefox.default = ["browser", "pdf"];
