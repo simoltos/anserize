@@ -93,6 +93,7 @@ static const struct setting settings[] = {
     {"desktop.branding", "\"omarchy\"", "omarchy anser"},
     {"bar.workspaces.style", "\"numbers\"", "numbers dots"},
     {"bar.system_menu.enable", "false", NULL},
+    {"bar.passwordless_sudo.shortcut", "false", NULL},
     {"dock.pins", "[\"org.gnome.Nautilus\",\"chromium\",\"foot\",\"omacalc\",\"omawrite\",\"X\",\"YouTube\"]", NULL},
     {"menu.terminals", "[\"alacritty\",\"foot\",\"ghostty\",\"kitty\"]", "alacritty foot ghostty kitty"},
     {"menu.browsers", "[\"chromium\",\"chrome\",\"brave\",\"brave-origin\",\"edge\",\"firefox\",\"zen\"]",
@@ -375,6 +376,7 @@ bool personal_option(const char *key)
         "desktop.workspace", "desktop.touchpad.natural_scroll", "desktop.touchpad.workspace_swipe",
         "desktop.workspaces.dynamic", "desktop.icons.enable", "desktop.icons.size", "desktop.icons.spacing",
         "desktop.icon_set", "desktop.stay_awake.mode", "bar.workspaces.style", "bar.system_menu.enable",
+        "bar.passwordless_sudo.shortcut",
         "dock.pins", "menu.terminals", "menu.browsers", "menu.dictation", "dictation.default",
     };
     for (size_t i = 0; i < LENGTH(exact); i++)
@@ -443,6 +445,7 @@ json_object *user_plan(json_object *options, const char *source)
     if (get(options, "bar.workspaces.style"))
         assign(plan, "shell", "workspace_style", get(all, "bar.workspaces.style"));
     assign(plan, "shell", "system_menu", get(all, "bar.system_menu.enable"));
+    assign(plan, "shell", "sudo_shortcut", get(all, "bar.passwordless_sudo.shortcut"));
     if (get(options, "desktop.icon_set"))
         assign(plan, "shell", "icon_set", get(all, "desktop.icon_set"));
     assign(plan, "menu", "terminals", get(all, "menu.terminals"));

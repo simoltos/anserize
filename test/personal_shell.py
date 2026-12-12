@@ -1,6 +1,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -110,9 +111,13 @@ class PersonalShell(unittest.TestCase):
         self.assertIn("Use one of [numbers dots]", invalid.stderr)
 
     def test_system_awake_uses_the_stock_indicator_layout_and_restores_the_menu(self):
+        self.enterContext(patch.object(shell.desktop_session, "environments", return_value=[]))
         widgets = self.upstream / "shell/plugins/bar/widgets"
         manage.write(widgets / "Indicators.qml", 'source: Qt.resolvedUrl("../indicators/" + indicatorSlot.indicatorId + ".qml")')
-        manage.write(widgets / "Indicators.manifest.json", json.dumps({"id": shell.INDICATORS}))
+        manage.write(widgets / "Indicators.manifest.json", json.dumps({
+            "id": shell.INDICATORS, "entryPoints": {"barWidget": "Indicators.qml"}}))
+        for name in shell.INDICATOR_SOURCES:
+            manage.write(self.upstream / "shell/plugins" / name, "// stock indicator source\n")
         entry = {"id": shell.INDICATORS, "items": ["Dnd", "StayAwake"]}
         self.stock_config["bar"]["layout"]["centerBegin"] = [entry]
         manage.write(self.stock, json.dumps(self.stock_config))
@@ -122,9 +127,9 @@ class PersonalShell(unittest.TestCase):
         stock_menu = {key: {} for key in (defaults.AWAKE_ON, defaults.AWAKE_OFF)}
         manage.write(self.upstream / "default/omarchy/omarchy-menu.jsonc", json.dumps(stock_menu))
 
-        def reconcile(enabled, apply):
+        def reconcile(enabled, apply, sudo=False):
             with redirect_stdout(io.StringIO()) as output:
-                shell.reconcile(self.home, {"system_awake": enabled, "system_menu": False},
+                shell.reconcile(self.home, {"system_awake": enabled, "sudo_shortcut": sudo, "system_menu": False},
                                 self.upstream, self.assets, apply, manage.write)
                 def writer(path, content):
                     if apply:
@@ -143,17 +148,55 @@ class PersonalShell(unittest.TestCase):
         self.assertEqual(config["bar"]["layout"]["centerBegin"], [dict(entry, id=shell.ANSER_INDICATORS)])
         self.assertEqual(json.loads(menu.read_text())[defaults.AWAKE_ON]["action"], "anser stay-awake on")
         clone = self.config.parent / "plugins" / shell.ANSER_INDICATORS
-        self.assertIn((self.assets / "shell-plugins/anser.indicators/StayAwake.qml").as_uri(),
-                      (clone / "Indicators.qml").read_text())
+        self.assertIn('"StayAwake": "StayAwake.qml"', (clone / "Indicators.qml").read_text())
+        for component in ("StayAwake.qml", "NightLight.qml", "Dnd.qml"):
+            self.assertTrue((clone / component).is_file())
         self.assertEqual(reconcile(True, True), "")
         # A manual edit can restore the stock layout while the clone is still present.
         manage.write(self.config, json.dumps(self.stock_config))
         self.assertIn("keep the computer awake with the lid closed", reconcile(True, False))
         reconcile(True, True)
+        stock_sudo = widgets.parent / "indicators/PasswordlessSudo.qml"
+        manage.write(stock_sudo, "revealWhenInactive: false\n")
+        self.assertIn("duration chooser", reconcile(False, True, sudo=True))
+        generated = (clone / "Indicators.qml").read_text()
+        self.assertIn('"StayAwake": "Idle.qml"', generated)
+        self.assertIn('"PasswordlessSudo": "SudoShortcut.qml"', generated)
+        manage.write(stock_sudo, "// Earlier Omarchy already offers the chooser\n")
+        reconcile(False, True, sudo=True)
+        self.assertFalse(clone.exists())
         reconcile(False, True)
         self.assertEqual(json.loads(self.config.read_text()), self.stock_config)
         self.assertEqual(json.loads(menu.read_text()), original)
         self.assertFalse(clone.exists())
+
+    def test_running_shell_loads_new_indicator_files_on_the_first_safe_apply(self):
+        runtime = self.home / "run"
+        socket = runtime / "quickshell/by-pid/42/ipc.sock"
+        manage.write(socket, b"")
+        started = socket.stat().st_ctime_ns
+        widget = self.home / ".config/omarchy/plugins/anser.indicators/Dnd.qml"
+        manage.write(widget, b"component")
+        os.utime(widget, ns=(started + 1, started + 1))
+        session = {"XDG_RUNTIME_DIR": str(runtime)}
+        self.enterContext(patch.object(shell.desktop_session, "environments", return_value=[session]))
+        lock = self.enterContext(patch.object(shell.desktop_session, "restart_deferral", return_value="locked"))
+        with patch.object(shell.subprocess, "run") as run, redirect_stdout(io.StringIO()):
+            run.return_value.stdout = b'[{"pid":42}]'
+            shell.load_indicators(self.home, self.upstream, False, True)
+            self.assertEqual(run.call_count, 1)
+            lock.return_value = ""
+            shell.load_indicators(self.home, self.upstream, False, False)
+            self.assertEqual(run.call_count, 2)
+            shell.load_indicators(self.home, self.upstream, False, True)
+            run.assert_called_with(["/usr/bin/omarchy-restart-shell"], env=session, check=True)
+            run.reset_mock()
+            os.utime(widget, ns=(started - 1, started - 1))
+            shell.load_indicators(self.home, self.upstream, False, True)
+            self.assertEqual(run.call_count, 1)
+            run.return_value.stdout = b"No running instances.\n"
+            shell.load_indicators(self.home, self.upstream, True, True)
+            self.assertEqual(run.call_count, 2)
 
     def test_stay_awake_profile_scope_and_values(self):
         profile = self.home / "awake.asr"
@@ -166,3 +209,8 @@ class PersonalShell(unittest.TestCase):
         profile.write_text('desktop.stay_awake.mode = "always";\n')
         invalid = subprocess.run([ROOT / "anser", "check", "--user", profile], capture_output=True, text=True)
         self.assertIn("Use one of [omarchy system]", invalid.stderr)
+        profile.write_text("bar.passwordless_sudo.shortcut = true;\n")
+        self.assertEqual(subprocess.run([ROOT / "anser", "check", "--user", profile],
+                                        capture_output=True).returncode, 0)
+        wrong_scope = subprocess.run([ROOT / "anser", "check", "--system", profile], capture_output=True, text=True)
+        self.assertIn("belongs in user.profile.asr", wrong_scope.stderr)

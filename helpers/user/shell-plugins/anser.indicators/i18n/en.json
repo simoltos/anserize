@@ -1,4 +1,5 @@
 {
+  "sudoSetup": "Choose passwordless sudo duration",
   "start": "Keep the computer awake",
   "stop": "Allow system sleep",
   "timed": "Computer awake until %1. Click to allow sleep."

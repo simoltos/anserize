@@ -142,6 +142,7 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `desktop.icon_set` | User | `"original"`, `"papercraft"`, `"arcade"` | `"original"` on 4.5, `"papercraft"` on 4.6 | Select the app icons in the launcher and dock. |
 | `bar.workspaces.style` | User | `"numbers"`, `"dots"` | `"numbers"` | Select the workspace widget on the Omarchy bar. |
 | `bar.system_menu.enable` | User | Boolean | `false` | Put a button for the System menu at the right end of the bar. |
+| `bar.passwordless_sudo.shortcut` | User | Boolean | `false` | Show the inactive passwordless sudo indicator on hover. Click to open Omarchy's duration chooser. |
 | `desktop.branding` | System | `"omarchy"`, `"anser"` | `"omarchy"` | Select the artwork and names on the installed system. |
 | `dock.pins` | User | List of desktop entry IDs | `["org.gnome.Nautilus", "chromium", "foot", "omacalc", "omawrite", "X", "YouTube"]` | Set the dock order. Omit the `.desktop` suffix. |
 | `menu.terminals` | User | Selection from the defaults | `["alacritty", "foot", "ghostty", "kitty"]` | Set the terminal choices in Omarchy menus. |
@@ -159,6 +160,9 @@ Set `desktop.icons.provider = true;` in the system profile to enable the desktop
 With the `"dots"` style, each monitor shows its occupied workspaces and its active workspace. Click the hollow dot to open a new workspace on that monitor. The dot is available when the monitor has a free workspace slot. Click the active indicator to cycle through workspace layouts.
 
 The System menu button opens the same menu as **Super + Escape**. Use that menu to select shutdown, restart, or another system action.
+
+With the passwordless sudo shortcut enabled, Omarchy handles the duration, authentication and expiry.
+Click the active indicator to revoke the grant. Omit the option or set it to `false` to use Omarchy's default indicator.
 
 Set `desktop.stay_awake.mode = "system";` to keep background work running with the lid closed.
 Use **Stay Awake** in the Toggle menu, the cup in the bar, or **Super + Ctrl + I**.

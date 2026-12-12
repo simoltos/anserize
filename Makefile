@@ -22,7 +22,7 @@ local_xpis = $(wildcard $(addprefix .local/firefox-addons/,copy-url.xpi yt-dlp.x
 xpi_manifest = .local/cache/firefox-addons.sha256
 
 .DELETE_ON_ERROR:
-.PHONY: all install install-runtime test test-vm FORCE
+.PHONY: all install install-runtime apply-user test test-vm FORCE
 all: $(archive)
 
 anser: $(objects)
@@ -58,6 +58,13 @@ install-runtime: anser
 
 install: $(archive)
 	@python3 -BE helpers/install.py "$(archive)" "$(DESTDIR)"
+
+apply-user: export USER_PROFILE ?= $(CURDIR)/user.profile.asr
+apply-user: $(archive)
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf -- "$$stage"' EXIT; \
+		tar -xf "$<" -C "$$stage" usr/bin/anser usr/lib/anser usr/share/anser; \
+		bwrap --dev-bind / / --overlay-src /usr --overlay-src "$$stage/usr" --ro-overlay /usr \
+			-- /usr/bin/anser apply --user "$$USER_PROFILE"
 
 $(xpi_manifest): FORCE
 	@mkdir -p "$(@D)"

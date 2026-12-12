@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
+import desktop_session
 from files import user_file
 from user_diff import change
 
@@ -15,6 +16,8 @@ DOTS = "anser.workspaces"
 SYSTEM_MENU = "anser.system-menu"
 INDICATORS = "omarchy.indicators"
 ANSER_INDICATORS = "anser.indicators"
+INDICATOR_SOURCES = ("bar/indicators/PasswordlessSudo.qml", "bar/indicators/RemoteSession.qml",
+                     "services/remote-session/RemoteSessionModel.js")
 ICONS_SELECTOR = Path("/usr/bin/omarchy-icons-set")
 
 
@@ -31,8 +34,9 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     explicit_style = "workspace_style" in plan
     style = plan.get("workspace_style", "numbers")
     enabled = plan["system_menu"]
+    custom_indicators = plan.get("system_awake") or plan.get("sudo_shortcut")
     if layout is None:
-        if not (explicit_style or enabled or plan.get("system_awake")):
+        if not (explicit_style or enabled or custom_indicators):
             return
         layout = json.loads(stock.read_text())["bar"]["layout"]
     if not isinstance(layout, dict):
@@ -59,7 +63,7 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
                     revised.append(replacement)
                     workspace_added = True
             elif name in (INDICATORS, ANSER_INDICATORS):
-                selected = ANSER_INDICATORS if plan.get("system_awake") else INDICATORS
+                selected = ANSER_INDICATORS if custom_indicators else INDICATORS
                 revised.append(dict(entry, id=selected) if isinstance(entry, dict) else selected)
             elif name == SYSTEM_MENU:
                 if menu is None:
@@ -72,14 +76,17 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     if enabled:
         updated.setdefault("right", []).append(menu if menu is not None else {"id": SYSTEM_MENU})
 
-    if plan.get("system_awake") and any(name in (INDICATORS, ANSER_INDICATORS) for name in ids):
-        refreshed = install_indicators(home, upstream, assets, apply, write)
-        if INDICATORS in ids:
+    indicator_change = None
+    if custom_indicators and any(name in (INDICATORS, ANSER_INDICATORS) for name in ids):
+        indicator_change = install_indicators(home, upstream, assets, plan, apply, write)
+        if INDICATORS in ids and plan.get("system_awake"):
             change("Stay Awake (bar)", "Omarchy idle lock", "keep the computer awake with the lid closed")
-        elif refreshed:
-            print("Stay Awake: refresh the system sleep indicator")
+        elif INDICATORS in ids:
+            change("Passwordless sudo (bar)", "Omarchy default", "open the duration chooser on hover and click")
+        elif indicator_change:
+            print("Refresh the personal bar indicators")
     elif ANSER_INDICATORS in ids:
-        print("Stay Awake: restore the Omarchy idle indicator")
+        print("Restore the Omarchy bar indicators")
     new_widgets = []
     if style == "dots":
         new_widgets.append((DOTS, "bar.workspaces.style"))
@@ -90,7 +97,7 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
             if (plugin == DOTS and old_style == style) or (plugin == SYSTEM_MENU and old_enabled):
                 print(f"{key}: refresh bundled widget")
     if before == updated:
-        return
+        return indicator_change
     if old_style != style and manage_workspaces:
         change("bar.workspaces.style", old_style, style)
     elif any(ids.count(name) > 1 for name in (DOTS, NUMBERS)) and workspace_added:
@@ -103,46 +110,91 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     if apply:
         config.setdefault("bar", {})["layout"] = {**layout, **updated}
         write(user_file(path), json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    return indicator_change
 
 
-def install_indicators(home, upstream, assets, apply, write):
+def install_indicators(home, upstream, assets, plan, apply, write):
     source = upstream / "shell/plugins/bar/widgets"
     widget = (source / "Indicators.qml").read_text()
     loader = '"../indicators/" + indicatorSlot.indicatorId + ".qml"'
     if widget.count(loader) != 1:
-        raise ValueError("This Omarchy version uses an unknown Stay Awake indicator layout.")
-    native = json.dumps((source.parent / "indicators").as_uri() + "/")
-    personal = json.dumps((assets / "shell-plugins/anser.indicators/StayAwake.qml").as_uri())
-    widget = widget.replace(loader, f'indicatorSlot.indicatorId === "StayAwake" ? {personal} : '
+        raise ValueError("This Omarchy version uses an unknown indicator layout.")
+    native_dir = source.parent / "indicators"
+    native = json.dumps(native_dir.as_uri() + "/")
+    # Local widgets use public commands and state instead of the native bar's service objects.
+    overrides = {"Dnd": "Dnd.qml", "NightLight": "NightLight.qml", "RemoteSession": "RemoteSession.qml",
+                 "StayAwake": "StayAwake.qml" if plan.get("system_awake") else "Idle.qml"}
+    if plan.get("sudo_shortcut"):
+        overrides["PasswordlessSudo"] = "SudoShortcut.qml"
+    path = home / ".config/omarchy/plugins" / ANSER_INDICATORS / "Indicators.qml"
+    had_shortcut = path.is_file() and '"SudoShortcut.qml"' in path.read_text()
+    if had_shortcut != ("PasswordlessSudo" in overrides):
+        change("bar.passwordless_sudo.shortcut", "duration chooser" if had_shortcut else "Omarchy default",
+               "duration chooser" if "PasswordlessSudo" in overrides else "Omarchy default")
+    widget = widget.replace(loader, f'({json.dumps(overrides)})[indicatorSlot.indicatorId] || '
                             f'{native} + indicatorSlot.indicatorId + ".qml"')
     manifest = json.loads((source / "Indicators.manifest.json").read_text())
     manifest.update(id=ANSER_INDICATORS, name="Anser indicators", omarchy={"clonedFrom": INDICATORS})
-    target = home / ".config/omarchy/plugins" / ANSER_INDICATORS
-    changed = False
-    for name, content in (("Indicators.qml", widget), ("manifest.json", json.dumps(manifest, indent=2)+"\n")):
-        path = target / name
-        if not path.is_file() or path.read_text() != content:
-            changed = True
-            if apply:
-                write(user_file(path), content)
-    return changed
+    generated = {"Indicators.qml": widget.encode(), "manifest.json": (json.dumps(manifest, indent=2) + "\n").encode()}
+    for relative in INDICATOR_SOURCES:
+        path = upstream / "shell/plugins" / relative
+        generated["native/" + path.name] = path.read_bytes()
+    return install_widget(home, assets, ANSER_INDICATORS, apply, write, generated)
 
 
-def install_widget(home, assets, plugin, apply, write):
+def install_widget(home, assets, plugin, apply, write, generated=None):
     source = assets / "shell-plugins" / plugin
     target = home / ".config/omarchy/plugins" / plugin
     # Put the manifest last so discovery sees a complete plugin on first use.
-    manifest = source / "manifest.json"
-    files = sorted(path for path in source.rglob("*") if path.is_file() and path != manifest)
+    files = {path.relative_to(source).as_posix(): path.read_bytes()
+             for path in sorted(source.rglob("*")) if path.is_file()}
+    files.update(generated or {})
     changed = False
-    for path in [*files, manifest]:
-        data = path.read_bytes()
-        destination = target / path.relative_to(source)
+    # Dependencies first, then the entry point, then the discovery manifest.
+    entry = json.loads(files["manifest.json"])["entryPoints"]["barWidget"]
+    for name in sorted(files, key=lambda n: (n == "manifest.json", n == entry, "/" not in n, n)):
+        data = files[name]
+        destination = target / name
         if not destination.is_file() or destination.read_bytes() != data:
             changed = True
             if apply:
                 write(user_file(destination), data)
     return changed
+
+
+def load_indicators(home, upstream, changed, apply):
+    # A plugin rescan still uses Qt's compiled copies until this shell exits.
+    # Compare against the running instance, so a failed or deferred restart
+    # is retried and a fresh login never needs another restart.
+    directory = home / ".config/omarchy/plugins" / ANSER_INDICATORS
+    newest = max((path.stat().st_mtime_ns for path in directory.rglob("*")
+                  if path.is_file() and path.suffix in (".qml", ".js", ".json")), default=0)
+    sessions = desktop_session.environments()
+    for session in sessions:
+        result = subprocess.run(["qs", "list", "--json", "--path", upstream / "shell"],
+                                env=session, check=True, capture_output=True, timeout=5)
+        # qs prints this message even with --json when the shell is not running.
+        if result.stdout.startswith(b"No running instances"):
+            continue
+        runtime = Path(session["XDG_RUNTIME_DIR"]) / "quickshell/by-pid"
+        for instance in json.loads(result.stdout):
+            try:
+                started = (runtime / str(instance["pid"]) / "ipc.sock").stat().st_ctime_ns
+            except FileNotFoundError:
+                continue
+            if changed or started < newest:
+                break
+        else:
+            continue
+        reason = desktop_session.restart_deferral(sessions)
+        if reason:
+            print(f"The updated bar indicators will load at the next login or safe reapply because {reason}.")
+        else:
+            print(f"{'Restart' if apply else 'Would restart'} the Omarchy shell to load the updated bar indicators",
+                  flush=True)
+            if apply:
+                subprocess.run(["/usr/bin/omarchy-restart-shell"], env=session, check=True)
+        return
 
 
 def icon_set(home, selected, upstream, apply, write):
@@ -188,15 +240,28 @@ def icon_set(home, selected, upstream, apply, write):
 
 
 def reconcile(home, plan, upstream, assets, apply, write):
-    bar_preferences(home, plan, upstream, assets, apply, write)
-    if not plan.get("system_awake"):
+    if plan.get("sudo_shortcut"):
+        sudo = upstream / "shell/plugins/bar/indicators/PasswordlessSudo.qml"
+        # Omarchy 4.5 already handles the inactive click in the original widget.
+        if "revealWhenInactive: false" not in sudo.read_text():
+            plan = dict(plan, sudo_shortcut=False)
+    indicator_change = bar_preferences(home, plan, upstream, assets, apply, write)
+    if indicator_change is not None:
+        load_indicators(home, upstream, indicator_change, apply)
+    if not (plan.get("system_awake") or plan.get("sudo_shortcut")):
         directory = home / ".config/omarchy/plugins" / ANSER_INDICATORS
         files = [directory / name for name in ("manifest.json", "Indicators.qml")]
+        files.extend(directory / "native" / Path(name).name for name in INDICATOR_SOURCES)
+        source = assets / "shell-plugins" / ANSER_INDICATORS
+        files.extend(directory / p.relative_to(source) for p in source.rglob("*") if p.is_file())
         if any(path.is_file() for path in files):
-            print("Stay Awake: remove the Anser indicator files")
+            print("Remove the personal bar indicator files")
             if apply:
                 for path in files:
                     write(path, None)
+                for child in (directory / "i18n", directory / "native"):
+                    if child.is_dir() and not any(child.iterdir()):
+                        child.rmdir()
                 if not any(directory.iterdir()):
                     directory.rmdir()
     icon_set(home, plan.get("icon_set"), upstream, apply, write)

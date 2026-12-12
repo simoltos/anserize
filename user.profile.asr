@@ -25,6 +25,7 @@ desktop {
 bar {
   workspaces.style = "dots";
   system_menu.enable = true;
+  passwordless_sudo.shortcut = true;
 }
 
 dock.pins = ["folio", "firefox", "com.mitchellh.ghostty", "omacalc", "omawrite", "X", "YouTube"];

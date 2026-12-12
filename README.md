@@ -27,6 +27,10 @@ Each desktop account applies the selected personal settings with its own permiss
 
 ## Apply a profile
 
+On an installed system, run `make apply-user` from the checkout to apply its personal profile as the desktop user.
+It uses Bubblewrap to run the checkout's Anser build with your account's permissions.
+Use `make apply-user USER_PROFILE=/path/to/profile.asr` to select another personal profile.
+
 | Command | Operation |
 | --- | --- |
 | `anser check --system` or `anser check --user` | Validate a profile and report errors with the file and line. |
