@@ -4,7 +4,7 @@ apps {
   neovim.default = ["editor", "markdown"];
   folio.default = ["file_manager"];
   ghostty.font_size_pt = 12;
-  firefox.addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
+  firefox.addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox", "amo:ublock-origin", "amo:darkreader"];
   neovim.cmdline = "bottom";
   neovim.completion = "manual";
   starship.compact = true;

@@ -99,11 +99,11 @@ apps.firefox.default = ["browser", "pdf"];
 
 ### Firefox extensions
 
-Use the name shown in `about:profiles`. Put names with spaces or periods in double quotes. This personal profile selects four extensions for the default profile and Copy URL for `lavoro`.
+Use the name shown in `about:profiles`. Put names with spaces or periods in double quotes. This example selects six extensions for the default profile and Copy URL for `lavoro`.
 
 ```text
 apps.firefox {
-  addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox"];
+  addons = ["local:copy-url", "local:yt-dlp", "local:whatsapp-slim", "amo:omafox", "amo:ublock-origin", "amo:darkreader"];
   profiles.lavoro.addons = ["local:copy-url"];
 }
 ```
