@@ -543,7 +543,7 @@ def host():
     return vm.with_disk(guest_action=guest_suite)
 
 
-def guest_suite(ssh, work):
+def guest_suite(ssh, work, wait_for_reboot):
     def query(command):
         return subprocess.check_output([*ssh, command], cwd=work, text=True, timeout=12,
                                        stderr=subprocess.DEVNULL).strip()
@@ -563,17 +563,7 @@ def guest_suite(ssh, work):
                   "'touch /run/anser-vm-tests; make -s install; python3 -B test/vm/run.py guest; bash test/vm/desktop.sh'")
         subprocess.run([*ssh, script], stdin=archive, cwd=work, check=True, timeout=1500)
     subprocess.run([*ssh, "printf '%s\\n' 12 | sudo -S -p '' systemctl reboot"], cwd=work, timeout=15, check=True)
-    deadline = time.monotonic() + 180
-    while time.monotonic() < deadline:
-        try:
-            now = query("cat /proc/sys/kernel/random/boot_id")
-            if now and now != before:
-                break
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            pass
-        time.sleep(2)
-    else:
-        raise RuntimeError("The installed system did not return after a UEFI reboot.")
+    wait_for_reboot(before)
     query('anser check --system && anser _packages inventory | jq -e \'has("cjson") and has("qemu-desktop") '
           'and (has("voxtype-bin") or has("superwhisper-bin") or has("hex-bin") | not)\'')
     print("PASS  UEFI reboot, package inventory and system profile", flush=True)

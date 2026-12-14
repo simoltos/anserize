@@ -1,6 +1,8 @@
 from contextlib import redirect_stdout
 import hashlib
+import importlib.util
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +14,26 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import anserize
 import iso
+
+
+class VmInstallation(unittest.TestCase):
+    def test_only_the_vm_seed_receives_the_luks_credentials(self):
+        spec = importlib.util.spec_from_file_location("vm", ROOT / "try.py")
+        vm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vm)
+        with patch.object(vm, "run") as run:
+            run.return_value.stdout = "hashed-password\n"
+            config, credentials = vm.install_answers("linux-omarchy", True)
+            legacy, old_credentials = vm.install_answers("linux-omarchy", False)
+        disk = config["disk_config"]
+        root = next(part for part in disk["device_modifications"][0]["partitions"] if part["fs_type"] == "btrfs")
+        self.assertEqual(disk["disk_encryption"]["partitions"], [root["obj_id"]])
+        self.assertEqual(credentials["encryption_password"], vm.VM_PASSWORD)
+        self.assertEqual(disk["disk_encryption"]["encryption_password"], vm.VM_PASSWORD)
+        self.assertNotIn("disk_encryption", legacy["disk_config"])
+        self.assertNotIn("encryption_password", old_credentials)
+        template = json.loads((ROOT / "helpers/try-install.json").read_text())
+        self.assertNotIn("disk_encryption", template["disk_config"])
 
 
 class IsoReleases(unittest.TestCase):

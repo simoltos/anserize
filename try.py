@@ -22,6 +22,7 @@ PROJECT = iso.PROJECT
 HELPERS = PROJECT / "helpers"
 STORE = PROJECT / "vm"
 USER = "tester"
+VM_PASSWORD = "12"
 HELP = """Usage: ./try.py [FILE.iso]
        ./try.py exec -- COMMAND [ARG...]
 
@@ -104,6 +105,27 @@ def installed(target):
     return any(item["name"] == "anserize-iso-" + target.name for item in bitmaps)
 
 
+def install_answers(kernel, encrypted):
+    config = json.loads((HELPERS / "try-install.json").read_text())
+    config["kernels"] = [kernel]
+    config["omarchy_install"]["storage"] = {"kernel": kernel}
+    hashed = run("openssl", "passwd", "-6", "-stdin", input=VM_PASSWORD + "\n",
+                 text=True, stdout=subprocess.PIPE).stdout.strip()
+    account = {"username": USER, "enc_password": hashed, "sudo": True, "groups": []}
+    credentials = {"users": [account], "root_enc_password": "!"}
+    if encrypted:
+        disk = config["disk_config"]
+        partitions = disk["device_modifications"][0]["partitions"]
+        root = next(part for part in partitions if part["fs_type"] == "btrfs")
+        # The installer validates the partition ID and the credential separately.
+        disk["disk_encryption"] = {
+            "encryption_type": "luks", "partitions": [root["obj_id"]],
+            "lvm_volumes": [], "iter_time": 2000, "encryption_password": VM_PASSWORD,
+        }
+        credentials["encryption_password"] = VM_PASSWORD
+    return config, credentials
+
+
 def install(machine, temp, image, checksum, code, variables):
     fd = image.fileno()
     listing = run(
@@ -126,26 +148,15 @@ def install(machine, temp, image, checksum, code, variables):
 
     seed = temp / "cidata"
     seed.mkdir()
-    config = json.loads((HELPERS / "try-install.json").read_text())
-    config["kernels"] = [kernel]
-    config["omarchy_install"]["storage"] = {"kernel": kernel}
+    # The 4.6 SquashFS installer requires an encrypted root even in a VM.
+    encrypted = "arch/x86_64/omarchy-root.sfs" in paths
+    config, credentials = install_answers(kernel, encrypted)
     (seed / "user_configuration.json").write_text(json.dumps(config))
-    password = "12"
-    (machine / "password").write_text(password + "\n")
-    hashed = run(
-        "openssl",
-        "passwd",
-        "-6",
-        "-stdin",
-        input=password + "\n",
-        text=True,
-        stdout=subprocess.PIPE,
-    ).stdout.strip()
-    account = {"username": USER, "enc_password": hashed, "sudo": True, "groups": []}
-    (seed / "user_credentials.json").write_text(
-        json.dumps({"users": [account], "root_enc_password": "!"})
-    )
-    (seed / "user_encrypt_installation.txt").write_text("false\n")
+    (machine / "password").write_text(VM_PASSWORD + "\n")
+    if encrypted:
+        (machine / "luks").touch()
+    (seed / "user_credentials.json").write_text(json.dumps(credentials))
+    (seed / "user_encrypt_installation.txt").write_text(json.dumps(encrypted) + "\n")
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", machine / "key")
     shutil.copyfile(machine / "key.pub", seed / "authorized_keys")
     answers = temp / "answers.iso"
@@ -215,7 +226,7 @@ def monitor(guest, command, **arguments):
     raise RuntimeError("The VM closed before the installed system started.")
 
 
-def check_boot(guest, machine):
+def check_boot(guest, machine, *, unlock=False):
     if not guest.stdout.readline():
         raise RuntimeError("QEMU could not start the test machine.")
     monitor(guest, "qmp_capabilities")
@@ -247,25 +258,40 @@ def check_boot(guest, machine):
         port[1],
         f"{USER}@127.0.0.1",
     ]
-    deadline = time.monotonic() + 240
+    wait_for_boot(guest, machine, ssh, unlock)
+    return ssh
+
+
+def wait_for_boot(guest, machine, ssh, unlock, previous=None):
+    started = time.monotonic()
+    deadline = started + 240
+    # The encrypted test disk stops in the initramfs before SSH can start.
+    # Only the headless test guest receives the fixed test keys over its QMP pipe.
+    next_unlock = started + 10
+    attempts = 0
+    probe = 'test "$(findmnt -n -o FSTYPE /)" = btrfs && test -d /usr/share/omarchy && cat /proc/sys/kernel/random/boot_id'
     while guest.poll() is None and time.monotonic() < deadline:
         try:
             result = subprocess.run(
-                [
-                    *ssh,
-                    'test "$(findmnt -n -o FSTYPE /)" = btrfs && test -d /usr/share/omarchy',
-                ],
+                [*ssh, probe],
                 check=False,
                 cwd=machine,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
             )
-            if result.returncode == 0:
-                return ssh
+            if result.returncode == 0 and result.stdout.strip() and result.stdout.strip() != previous:
+                return
         except subprocess.TimeoutExpired:
             pass
+        if unlock and attempts < 3 and time.monotonic() >= next_unlock:
+            for key in (*VM_PASSWORD, "ret"):
+                monitor(guest, "send-key", keys=[{"type": "qcode", "data": key}], **{"hold-time": 80})
+                time.sleep(0.15)
+            attempts += 1
+            next_unlock = time.monotonic() + 25
         time.sleep(1)
     raise RuntimeError("Cannot confirm that Omarchy started from the new disk.")
 
@@ -498,10 +524,14 @@ def execute(guest_action, temp, base, iso_lock):
     with subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as guest:
         try:
-            ssh = check_boot(guest, work)
+            encrypted = (base / "luks").is_file()
+            ssh = check_boot(guest, work, unlock=encrypted)
             remember(base, temp)
             fcntl.flock(iso_lock, fcntl.LOCK_UN)
-            return guest_action(ssh, work)
+            def wait_for_reboot(previous):
+                wait_for_boot(guest, work, ssh, encrypted, previous)
+
+            return guest_action(ssh, work, wait_for_reboot)
         finally:
             if guest.poll() is None:
                 guest.terminate()
@@ -539,7 +569,7 @@ def main(args):
         return
     if args[:2] == ["exec", "--"] and len(args) > 2:
         command = shlex.join(args[2:])
-        return with_disk(guest_action=lambda ssh, work: subprocess.run([*ssh, command], cwd=work).returncode)
+        return with_disk(guest_action=lambda ssh, work, wait: subprocess.run([*ssh, command], cwd=work).returncode)
     if len(args) > 1 or args == ["exec"]:
         raise ValueError(HELP)
     return with_disk(args[0] if args else None)

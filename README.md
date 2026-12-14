@@ -119,4 +119,4 @@ make test-vm
 
 The first VM run installs the active ISO on a virtual disk. A changed ISO gets a new disk. The previous disk is retired after the new guest passes its SSH boot check. The `exec` command uses a disposable disk overlay and returns the remote command's exit status. It also works when no test disk exists yet. [Test cases and recovery checks](test/README.md)
 
-Run `./try.py` to open the persistent desktop. Sign in as `tester` with password `12`. The graphical guest shares `~/Samples` with `vm/samples/` on the host. When the ISO directory is empty, the tools can use the current installed test disk.
+Run `./try.py` to open the persistent desktop. Sign in as `tester` with password `12`. For a fresh Omarchy 4.6.1 VM, enter the same test password at the disk unlock screen. Headless checks unlock the test disk automatically. The installer receives these test credentials on a separate virtual drive. The graphical guest shares `~/Samples` with `vm/samples/` on the host. When the ISO directory is empty, the tools can use the current installed test disk.
