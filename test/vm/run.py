@@ -92,7 +92,8 @@ def build_template(work):
     # snapshot, and records the request. The real snapshot command is tested on the guest OS.
     snapshot = template / "usr/bin/omarchy-snapshot"
     snapshot.unlink()
-    snapshot.write_text('#!/bin/sh\n[ "$1" = create ] && touch /var/lib/anser/snapshot-requested\n')
+    snapshot.write_text('#!/bin/sh\n[ "$OMARCHY_PATH" = /usr/share/omarchy ] || exit 1\n'
+                        '[ "$1" = create ] && touch /var/lib/anser/snapshot-requested\n')
     snapshot.chmod(0o755)
     return template
 

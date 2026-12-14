@@ -527,6 +527,10 @@ static bool run_system(const char *path, char *const argv[])
     if (pid < 0)
         system_error("Cannot start", path);
     if (!pid) {
+        /* sudo drops the desktop environment. The snapshot command needs
+           the installed translation catalog even outside a login session. */
+        if (setenv("OMARCHY_PATH", "/usr/share/omarchy", 1) != 0)
+            _exit(126);
         execv(path, argv);
         _exit(127);
     }
