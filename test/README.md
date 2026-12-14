@@ -48,7 +48,7 @@ Start an installed test VM on the earlier release. Record the Omarchy version an
 ```sh
 sudo anser update --system ./root.profile.asr --user ./user.profile.asr
 anser diff --system ./root.profile.asr --user ./user.profile.asr
-pacman -Q omarchy cjson qemu-desktop voxtype-bin folio
+pacman -Q omarchy cjson qemu-desktop folio
 ```
 
 Check that `omarchy-migrate --pending` lists no migrations. Its exit status is 1 when the list is empty. If Anser requests a reboot, restart the VM. Verify that the boot ID changes and that the selected packages and personal settings remain active.

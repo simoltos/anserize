@@ -574,7 +574,8 @@ def guest_suite(ssh, work):
         time.sleep(2)
     else:
         raise RuntimeError("The installed system did not return after a UEFI reboot.")
-    query('anser check --system && anser _packages inventory | jq -e \'has("cjson") and has("qemu-desktop") and has("voxtype-bin")\'')
+    query('anser check --system && anser _packages inventory | jq -e \'has("cjson") and has("qemu-desktop") '
+          'and (has("voxtype-bin") or has("superwhisper-bin") or has("hex-bin") | not)\'')
     print("PASS  UEFI reboot, package inventory and system profile", flush=True)
     return 0
 

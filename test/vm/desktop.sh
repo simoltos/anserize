@@ -6,9 +6,20 @@ test "$(id -u)" = 0
 test -e /run/anser-vm-tests
 anser check --system
 anser install cjson
-anser _packages inventory | jq -e 'has("cjson") and has("qemu-desktop") and has("voxtype-bin")'
+anser _packages inventory | jq -e 'has("cjson") and has("qemu-desktop") and
+    (has("voxtype-bin") or has("superwhisper-bin") or has("hex-bin") | not)'
 qemu-system-x86_64 --version
-voxtype --version
+runuser -u tester -- bash -eu <<'CHECK'
+test ! -e ~/.config/omarchy/defaults/dictation
+test ! -e ~/.local/state/anser/dictation.json
+test ! -e ~/.config/omarchy/plugins/anser.dictation
+test ! -e ~/.local/bin/omarchy-dictation-cohere-asr
+test ! -e ~/.local/share/voxtype/models
+test ! -e ~/.config/systemd/user/voxtype.service
+if command -v cohere_asr_dictation; then exit 1; fi
+jq -e '."setup.default.dictation".when == "false"' ~/.config/omarchy/extensions/omarchy-menu.jsonc
+CHECK
+echo 'PASS  Offline installation has no dictation package, model, backend or microphone widget'
 pacman -Dk
 systemctl is-active --quiet anser-retry.timer
 systemctl start anser-retry.service

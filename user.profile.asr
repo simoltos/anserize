@@ -34,10 +34,10 @@ menu {
   apps.exclude = ["omarchy-browser", "omarchy-terminal"];
   terminals = ["ghostty"];
   browsers = ["firefox"];
-  dictation = ["voxtype"];
+  dictation = [];
 }
 
-dictation.default = "voxtype";
+dictation.default = "none";
 
 agents.panel = ["codex"];
 agents.codex {

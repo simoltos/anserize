@@ -28,10 +28,7 @@ apps {
 
   moonlight.enable = false;
   superwhisper.enable = false;
-  voxtype {
-    enable = true;
-    choose_model = true;
-  }
+  voxtype.enable = false;
   qemu.enable = true;
 }
 
