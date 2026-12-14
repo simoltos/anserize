@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "anser.dictation",
+  "name": "Cohere dictation",
+  "version": "1.0.0",
+  "author": "Anser",
+  "description": "Control dictation and select the spoken language",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Dictation.qml" },
+  "barWidget": {
+    "displayName": "Cohere dictation",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

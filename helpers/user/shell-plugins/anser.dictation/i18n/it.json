@@ -1,0 +1,23 @@
+{
+  "ready": "Cohere · Pronto",
+  "recording": "Cohere · Registrazione",
+  "start": "Avvia dettatura",
+  "stop": "Termina dettatura",
+  "language": "Lingua parlata",
+  "nextLanguage": "Prossima registrazione",
+  "auto": "Rilevamento automatico",
+  "ar": "Arabo",
+  "de": "Tedesco",
+  "el": "Greco",
+  "en": "Inglese",
+  "es": "Spagnolo",
+  "fr": "Francese",
+  "it": "Italiano",
+  "ja": "Giapponese",
+  "ko": "Coreano",
+  "nl": "Olandese",
+  "pl": "Polacco",
+  "pt": "Portoghese",
+  "vi": "Vietnamita",
+  "zh": "Cinese"
+}

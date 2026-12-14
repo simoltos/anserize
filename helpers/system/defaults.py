@@ -117,6 +117,13 @@ def set_defaults(profile, config, upstream, local, writer=None):
                     del entries[key]["when"]
                     if not entries[key]:
                         del entries[key]
+        section = "setup.default.dictation"
+        if menu.get("dictation") == [] and section in stock:
+            entries.setdefault(section, {})["when"] = "false"
+        elif "dictation" in menu and entries.get(section, {}).get("when") == "false":
+            del entries[section]["when"]
+            if not entries[section]:
+                del entries[section]
         remove = "remove.browser.firefox"
         if menu.get("browsers") == ["firefox"] and remove in stock:
             entries.setdefault(remove, {})["when"] = "false"
@@ -129,7 +136,8 @@ def set_defaults(profile, config, upstream, local, writer=None):
 
     clear = profile.get("dictation", {}).get("clear_if")
     target = config / "omarchy/defaults/dictation"
-    if selected := profile.get("dictation", {}).get("default"):
+    selected = profile.get("dictation", {}).get("default")
+    if selected and selected != "none":
         write(target, selected + "\n")
     elif writer is not None or (clear is not None and target.is_file() and target.read_text().strip() == clear):
         if "dictation" in profile:

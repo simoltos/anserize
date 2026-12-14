@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 import desktop_session
+import dictation
 import firefox_addons
 import firefox_assets
 import manage
@@ -187,6 +188,10 @@ def neovim_preferences(config, editor, apply):
 
 def apply_preferences(plan, home, apply):
     config = home / ".config"
+    speech = plan.get("dictation", {})
+    adapter_changed = dictation.reconcile(home, speech, apply)
+    backend_changed = set_defaults({"dictation": speech}, config, manage.UPSTREAM, manage.ASSETS,
+                                   writer=lambda path, value: setting(path, value, apply, user_diff.dictation))
     points = plan["ghostty"]["font_size_pt"]
     target_folder = config / "ghostty"
     target = target_folder / "config.ghostty"
@@ -209,7 +214,7 @@ def apply_preferences(plan, home, apply):
     changed = False
     try:
         changed = hyprland_config(hypr_file, plan["hyprland"], apply)
-        if apply and (layout_changed or changed):
+        if apply and (layout_changed or changed or backend_changed or adapter_changed):
             reload_hyprland()
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         if apply and (changed or layout_changed):
@@ -234,13 +239,11 @@ def apply_preferences(plan, home, apply):
                                             declarative=True)
     shell_preferences.reconcile(home, plan["shell"], manage.UPSTREAM, manage.ASSETS, apply, manage.write)
     previews = {
-        "dictation": user_diff.dictation,
         "omarchy-menu.jsonc": user_diff.menu,
         "starship.toml": lambda old, new: user_diff.prompt(
             old, new, manage.UPSTREAM / "config/starship.toml", manage.ASSETS / "starship.toml"),
     }
-    set_defaults({"menu": plan["menu"], "starship": plan["starship"],
-                  "dictation": plan.get("dictation", {})}, config, manage.UPSTREAM, manage.ASSETS,
+    set_defaults({"menu": plan["menu"], "starship": plan["starship"]}, config, manage.UPSTREAM, manage.ASSETS,
                  writer=lambda path, value: setting(path, value, apply, previews.get(path.name)))
     personal_policy.reconcile(plan, home, manage.UPSTREAM, apply, manage.write)
     manage.reconcile_user(plan.get("agents", {}), home, apply, manage.write, declarative=True)

@@ -148,8 +148,12 @@ HEY handles `mailto` in the original image. Set `webapps.hey.enable = false;` to
 | `dock.pins` | User | List of desktop entry IDs | `["org.gnome.Nautilus", "chromium", "foot", "omacalc", "omawrite", "X", "YouTube"]` | Set the dock order. Omit the `.desktop` suffix. |
 | `menu.terminals` | User | Selection from the defaults | `["alacritty", "foot", "ghostty", "kitty"]` | Set the terminal choices in Omarchy menus. |
 | `menu.browsers` | User | Selection from the defaults | `["chromium", "chrome", "brave", "brave-origin", "edge", "firefox", "zen"]` | Set the browser choices. |
-| `menu.dictation` | User | Selection from the defaults | `["superwhisper", "voxtype"]` | Set the dictation choices. |
-| `dictation.default` | User | `"superwhisper"`, `"voxtype"` | `"superwhisper"` | Select the account's dictation application. |
+| `menu.dictation` | User | Selection from the defaults | `["superwhisper", "voxtype"]` | Choose which installers to show. An empty list hides the dictation submenu. |
+| `dictation.default` | User | `"superwhisper"`, `"voxtype"`, `"cohere-asr"`, `"none"` | `"superwhisper"` | Select the account's dictation application. Use `"none"` to clear the selection. |
+| `dictation.language` | User | `"auto"` or a supported language code | `"auto"` | Select the spoken language for Cohere. |
+| `dictation.stream` | User | Boolean | `false` | Insert confirmed words as you speak. |
+| `dictation.cohere_asr.executable` | User | File path | Required for Cohere | Locate the compiled microphone client. |
+| `dictation.cohere_asr.model` | User | Directory path | Required for Cohere | Locate the tokenizer and model weights. |
 | `agents.exclude` | System | List containing `"grok"` or `"grokbot"` | `[]` | Remove those providers from the agent menu and panel. |
 | `agents.login_feedback` | System | Boolean | `false` | Show installation progress and the sign-in link in the agent panel. |
 | `agents.NAME.show_in_panel` | System | Boolean | `true` | Show the provider in the top bar agent panel. |
@@ -188,6 +192,26 @@ agents.codex {
 
 Anser uses an existing executable first. Otherwise, it uses an available local release or asks mise to install the tool for the account. Mise can require network access. Removing the install preference keeps the installed tool. Removing the default preference clears Anser’s selection.
 
+
+## Cohere dictation
+
+The installation image sets `dictation.default = "none";` and `menu.dictation = [];`. To use an existing local Cohere build, replace the dictation selection in your personal profile with the following block.
+
+```text
+dictation {
+  default = "cohere-asr";
+  language = "auto";
+  stream = true;
+  cohere_asr {
+    executable = "~/Projects/cohere-asr.c/cohere_asr_dictation";
+    model = "~/Projects/cohere-asr.c/cohere-transcribe-2.0-nano";
+  }
+}
+```
+
+Use absolute paths or start with `~/` for the account's home directory. Build the client with `make dictation` in the Cohere project. Run `anser apply --user` to validate the paths and activate the microphone in the bar. The next recording uses the current build.
+
+Press **Alt + Space** to start and again to finish. The microphone menu offers the same controls. Select automatic detection or one of `ar de el en es fr it ja ko nl pl pt vi zh`. A menu choice takes effect at the next recording and lasts until the profile is reapplied. With streaming enabled, words go to the field that has focus as they are confirmed. The user service exits after inserting the final words.
 
 ## Package sources and personal launchers
 

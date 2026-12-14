@@ -14,6 +14,7 @@ BAR_SECTIONS = ("left", "centerBegin", "center", "centerEnd", "right", "tray")
 NUMBERS = "omarchy.workspaces"
 DOTS = "anser.workspaces"
 SYSTEM_MENU = "anser.system-menu"
+DICTATION = "anser.dictation"
 INDICATORS = "omarchy.indicators"
 ANSER_INDICATORS = "anser.indicators"
 INDICATOR_SOURCES = ("bar/indicators/PasswordlessSudo.qml", "bar/indicators/RemoteSession.qml",
@@ -34,9 +35,10 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     explicit_style = "workspace_style" in plan
     style = plan.get("workspace_style", "numbers")
     enabled = plan["system_menu"]
+    cohere = plan.get("cohere", False)
     custom_indicators = plan.get("system_awake") or plan.get("sudo_shortcut")
     if layout is None:
-        if not (explicit_style or enabled or custom_indicators):
+        if not (explicit_style or enabled or custom_indicators or cohere):
             return
         layout = json.loads(stock.read_text())["bar"]["layout"]
     if not isinstance(layout, dict):
@@ -52,6 +54,7 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
     manage_workspaces = explicit_style or DOTS in ids
     updated = dict(before)
     workspace_added = False
+    microphone_added = False
     menu = None
     for section, entries in before.items():
         revised = []
@@ -65,6 +68,10 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
             elif name in (INDICATORS, ANSER_INDICATORS):
                 selected = ANSER_INDICATORS if custom_indicators else INDICATORS
                 revised.append(dict(entry, id=selected) if isinstance(entry, dict) else selected)
+            elif name == DICTATION:
+                if cohere and not microphone_added:
+                    revised.append(entry)
+                    microphone_added = True
             elif name == SYSTEM_MENU:
                 if menu is None:
                     menu = entry
@@ -73,6 +80,12 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
         updated[section] = revised
     if explicit_style and not workspace_added:
         updated.setdefault("left", []).append({"id": workspace_id})
+    if cohere and not microphone_added:
+        right = updated.setdefault("right", [])
+        position = next((i + 1 for i, entry in enumerate(right) if widget_id(entry) == "omarchy.tray"), 0)
+        right.insert(position, {"id": DICTATION})
+    if cohere != (DICTATION in ids):
+        change("Dictation microphone (bar)", "hidden" if cohere else "Cohere", "Cohere" if cohere else "hidden")
     if enabled:
         updated.setdefault("right", []).append(menu if menu is not None else {"id": SYSTEM_MENU})
 
@@ -92,9 +105,11 @@ def bar_preferences(home, plan, upstream, assets, apply, write):
         new_widgets.append((DOTS, "bar.workspaces.style"))
     if enabled:
         new_widgets.append((SYSTEM_MENU, "bar.system_menu.enable"))
+    if cohere:
+        new_widgets.append((DICTATION, "dictation.default"))
     for plugin, key in new_widgets:
         if install_widget(home, assets, plugin, apply, write):
-            if (plugin == DOTS and old_style == style) or (plugin == SYSTEM_MENU and old_enabled):
+            if plugin in ids:
                 print(f"{key}: refresh bundled widget")
     if before == updated:
         return indicator_change
@@ -239,6 +254,27 @@ def icon_set(home, selected, upstream, apply, write):
         write(state, "managed\n", 0o600)
 
 
+def remove_widget(home, assets, plugin, apply, write):
+    directory = home / ".config/omarchy/plugins" / plugin
+    if not directory.is_dir():
+        return
+    source = assets / "shell-plugins" / plugin
+    files = [directory / p.relative_to(source) for p in source.rglob("*") if p.is_file()]
+    if plugin == ANSER_INDICATORS:
+        files.extend(directory / name for name in ("manifest.json", "Indicators.qml"))
+        files.extend(directory / "native" / Path(name).name for name in INDICATOR_SOURCES)
+    if not any(path.is_file() for path in files):
+        return
+    print("Remove the personal bar indicator files" if plugin == ANSER_INDICATORS
+          else "Remove the Cohere microphone widget")
+    if apply:
+        for path in files:
+            write(path, None)
+        for child in (directory / "i18n", directory / "native", directory):
+            if child.is_dir() and not child.is_symlink() and not any(child.iterdir()):
+                child.rmdir()
+
+
 def reconcile(home, plan, upstream, assets, apply, write):
     if plan.get("sudo_shortcut"):
         sudo = upstream / "shell/plugins/bar/indicators/PasswordlessSudo.qml"
@@ -248,20 +284,8 @@ def reconcile(home, plan, upstream, assets, apply, write):
     indicator_change = bar_preferences(home, plan, upstream, assets, apply, write)
     if indicator_change is not None:
         load_indicators(home, upstream, indicator_change, apply)
+    if not plan.get("cohere"):
+        remove_widget(home, assets, DICTATION, apply, write)
     if not (plan.get("system_awake") or plan.get("sudo_shortcut")):
-        directory = home / ".config/omarchy/plugins" / ANSER_INDICATORS
-        files = [directory / name for name in ("manifest.json", "Indicators.qml")]
-        files.extend(directory / "native" / Path(name).name for name in INDICATOR_SOURCES)
-        source = assets / "shell-plugins" / ANSER_INDICATORS
-        files.extend(directory / p.relative_to(source) for p in source.rglob("*") if p.is_file())
-        if any(path.is_file() for path in files):
-            print("Remove the personal bar indicator files")
-            if apply:
-                for path in files:
-                    write(path, None)
-                for child in (directory / "i18n", directory / "native"):
-                    if child.is_dir() and not any(child.iterdir()):
-                        child.rmdir()
-                if not any(directory.iterdir()):
-                    directory.rmdir()
+        remove_widget(home, assets, ANSER_INDICATORS, apply, write)
     icon_set(home, plan.get("icon_set"), upstream, apply, write)

@@ -1,0 +1,23 @@
+{
+  "ready": "Cohere · Ready",
+  "recording": "Cohere · Recording",
+  "start": "Start dictation",
+  "stop": "Stop dictation",
+  "language": "Spoken language",
+  "nextLanguage": "Next recording",
+  "auto": "Detect automatically",
+  "ar": "Arabic",
+  "de": "German",
+  "el": "Greek",
+  "en": "English",
+  "es": "Spanish",
+  "fr": "French",
+  "it": "Italian",
+  "ja": "Japanese",
+  "ko": "Korean",
+  "nl": "Dutch",
+  "pl": "Polish",
+  "pt": "Portuguese",
+  "vi": "Vietnamese",
+  "zh": "Chinese"
+}

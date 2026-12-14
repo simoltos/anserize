@@ -100,7 +100,11 @@ static const struct setting settings[] = {
     {"menu.browsers", "[\"chromium\",\"chrome\",\"brave\",\"brave-origin\",\"edge\",\"firefox\",\"zen\"]",
      "chromium chrome brave brave-origin edge firefox zen"},
     {"menu.dictation", "[\"superwhisper\",\"voxtype\"]", "superwhisper voxtype"},
-    {"dictation.default", "\"superwhisper\"", "superwhisper voxtype"},
+    {"dictation.default", "\"superwhisper\"", "superwhisper voxtype cohere-asr none"},
+    {"dictation.language", "\"auto\"", "auto ar de el en es fr it ja ko nl pl pt vi zh"},
+    {"dictation.stream", "false", NULL},
+    {"dictation.cohere_asr.executable", "\"\"", NULL},
+    {"dictation.cohere_asr.model", "\"\"", NULL},
     {"agents.exclude", "[]", "grok grokbot"},
     {"agents.login_feedback", "false", NULL},
     {"aur.enable", "true", NULL},
@@ -379,6 +383,7 @@ bool personal_option(const char *key)
         "desktop.icon_set", "desktop.stay_awake.mode", "bar.workspaces.style", "bar.system_menu.enable",
         "bar.passwordless_sudo.shortcut",
         "dock.pins", "menu.terminals", "menu.browsers", "menu.dictation", "dictation.default",
+        "dictation.language", "dictation.stream", "dictation.cohere_asr.executable", "dictation.cohere_asr.model",
     };
     for (size_t i = 0; i < LENGTH(exact); i++)
         if (!strcmp(key, exact[i]))
@@ -401,6 +406,28 @@ void check_scope(json_object *options, const char *source, bool user)
             fatal("%s:%d: %s belongs in %s.profile.asr.", source, line, key, user ? "root" : "user");
     }
     json_object_put(base);
+}
+
+static void dictation_plan(json_object *plan, json_object *all, json_object *options, const char *source)
+{
+    const char *backend = string_at(all, "dictation.default");
+    if (get(options, "dictation.default"))
+        assign_string(plan, "dictation", "default", backend);
+    if (strcmp(backend, "cohere-asr"))
+        return;
+
+    const char *paths[] = {"executable", "model"};
+    for (size_t i = 0; i < LENGTH(paths); i++) {
+        const char *key = strf("dictation.cohere_asr.%s", paths[i]);
+        const char *value = string_at(all, key);
+        if ((value[0] != '/' && strncmp(value, "~/", 2)) || strpbrk(value, "\r\n"))
+            fatal("%s:%d: Set %s to an absolute path or a path starting with ~/.", source,
+                  assigned_line(options, get(options, key) ? key : "dictation.default"), key);
+        assign_string(plan, "dictation", paths[i], value);
+    }
+    assign(plan, "dictation", "language", get(all, "dictation.language"));
+    assign(plan, "dictation", "stream", get(all, "dictation.stream"));
+    assign_bool(plan, "shell", "cohere");
 }
 
 json_object *user_plan(json_object *options, const char *source)
@@ -453,7 +480,7 @@ json_object *user_plan(json_object *options, const char *source)
     assign(plan, "menu", "browsers", get(all, "menu.browsers"));
     assign(plan, "menu", "dictation", get(all, "menu.dictation"));
     assign(plan, "starship", "compact", get(all, "apps.starship.compact"));
-    copy_change(plan, all, base, "dictation.default", "dictation", "default");
+    dictation_plan(plan, all, options, source);
     const char *const icon_options[] = {"enable", "size", "spacing"};
     for (size_t i = 0; i < LENGTH(icon_options); i++) {
         const char *name = strf("desktop.icons.%s", icon_options[i]);
